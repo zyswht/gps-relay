@@ -5,9 +5,9 @@
     <key>CFBundleDisplayName</key>
     <string>GPS涓户</string>
     <key>CFBundleExecutable</key>
-    <string>$(EXECUTABLE_NAME)</string>
+    <string>GPSRelay</string>
     <key>CFBundleIdentifier</key>
-    <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <string>com.hait.gpsrelay</string>
     <key>CFBundleName</key>
     <string>GPS涓户</string>
     <key>CFBundlePackageType</key>

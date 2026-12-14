@@ -16,20 +16,20 @@ jobs:
           set -e
           echo "=== Building GPSRelay ==="
 
-          # 鐢熸垚 Info.plist锛堥伩鍏嶇紪鐮侀棶棰橈級
+          # Write Info.plist (English-only to avoid encoding issues)
           cat > Info.plist << 'PLISTEOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
               <key>CFBundleDisplayName</key>
-              <string>GPS涓户</string>
+              <string>GPSRelay</string>
               <key>CFBundleExecutable</key>
               <string>GPSRelay</string>
               <key>CFBundleIdentifier</key>
               <string>com.hait.gpsrelay</string>
               <key>CFBundleName</key>
-              <string>GPS涓户</string>
+              <string>GPSRelay</string>
               <key>CFBundlePackageType</key>
               <string>APPL</string>
               <key>CFBundleShortVersionString</key>
@@ -45,11 +45,11 @@ jobs:
                   <string>UIInterfaceOrientationPortrait</string>
               </array>
               <key>NSLocationWhenInUseUsageDescription</key>
-              <string>闇€瑕佹寔缁幏鍙朑PS瀹氫綅锛屽皢浣嶇疆杞彂缁欒溅鏈?/string>
+              <string>Need continuous GPS location to relay to car</string>
               <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-              <string>闇€瑕佹寔缁幏鍙朑PS瀹氫綅锛屽皢浣嶇疆杞彂缁欒溅鏈?/string>
+              <string>Need continuous GPS location to relay to car</string>
               <key>NSLocationAlwaysUsageDescription</key>
-              <string>闇€瑕佹寔缁幏鍙朑PS瀹氫綅锛屽皢浣嶇疆杞彂缁欒溅鏈?/string>
+              <string>Need continuous GPS location to relay to car</string>
               <key>UIBackgroundModes</key>
               <array>
                   <string>location</string>
@@ -72,22 +72,19 @@ jobs:
             CODE_SIGN_STYLE=Manual \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            build 2>&1 | tail -20
+            build 2>&1 | tail -5
 
-          echo "=== Finding app ==="
-          APP_PATH=$(find build/Build/Products -name "GPSRelay.app" -type d 2>/dev/null | head -1)
-          if [ -z "$APP_PATH" ]; then
+          APP_PATH="build/Build/Products/Release-iphoneos/GPSRelay.app"
+          if [ ! -d "$APP_PATH" ]; then
             APP_PATH=$(find build -name "GPSRelay.app" -type d 2>/dev/null | head -1)
           fi
 
-          if [ -z "$APP_PATH" ]; then
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
             echo "ERROR: App not found"
-            find build -type d -name "*.app" 2>/dev/null
             exit 1
           fi
           echo "Found: $APP_PATH"
 
-          echo "=== Packaging IPA ==="
           mkdir -p Payload
           cp -r "$APP_PATH" Payload/GPSRelay.app
           zip -r GPSRelay.ipa Payload/

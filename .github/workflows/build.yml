@@ -72,7 +72,7 @@ jobs:
             CODE_SIGN_STYLE=Manual \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            build 2>&1 | tail -5
+            build 2>&1
 
           APP_PATH="build/Build/Products/Release-iphoneos/GPSRelay.app"
           if [ ! -d "$APP_PATH" ]; then

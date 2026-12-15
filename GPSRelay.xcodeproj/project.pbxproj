@@ -26,7 +26,6 @@
 				AA000004 /* RelayViewController.swift */,
 				AA000005 /* Info.plist */,
 			);
-			path = GPSRelay;
 			sourceTree = "<group>";
 		};
 		AA000008 /* Products */ = {

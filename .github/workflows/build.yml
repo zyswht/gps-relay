@@ -33,9 +33,27 @@ jobs:
               <key>CFBundlePackageType</key>
               <string>APPL</string>
               <key>CFBundleShortVersionString</key>
-              <string>1.0</string>
+              <string>1.1</string>
               <key>CFBundleVersion</key>
-              <string>1</string>
+              <string>2</string>
+              <key>CFBundleIconFiles</key>
+              <array>
+                  <string>AppIcon</string>
+                  <string>AppIcon@2x</string>
+                  <string>AppIcon@3x</string>
+              </array>
+              <key>CFBundleIcons</key>
+              <dict>
+                  <key>CFBundlePrimaryIcon</key>
+                  <dict>
+                      <key>CFBundleIconFiles</key>
+                      <array>
+                          <string>AppIcon</string>
+                          <string>AppIcon@2x</string>
+                          <string>AppIcon@3x</string>
+                      </array>
+                  </dict>
+              </dict>
               <key>LSRequiresIPhoneOS</key>
               <true/>
               <key>UILaunchScreen</key>
@@ -65,6 +83,9 @@ jobs:
           </plist>
           PLISTEOF
 
+          # v1.1: 生成 AppIcon（纯代码：深底绿定位箭头，避免设计资源）
+          swift generate_icon.swift
+
           xcodebuild \
             -project GPSRelay.xcodeproj \
             -scheme GPSRelay \
@@ -89,6 +110,10 @@ jobs:
 
           mkdir -p Payload
           cp -r "$APP_PATH" Payload/GPSRelay.app
+          # v1.1: 图标直接放 .app 根（CFBundleIconFiles 引用，AltStore 重签后保留）
+          cp AppIcon.appiconset/icon-1024.png Payload/GPSRelay.app/AppIcon.png 2>/dev/null || true
+          cp AppIcon.appiconset/icon-180.png Payload/GPSRelay.app/AppIcon@3x.png 2>/dev/null || true
+          cp AppIcon.appiconset/icon-120.png Payload/GPSRelay.app/AppIcon@2x.png 2>/dev/null || true
           zip -r GPSRelay.ipa Payload/
           echo "=== IPA built ==="
           ls -la GPSRelay.ipa

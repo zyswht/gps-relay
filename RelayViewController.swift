@@ -4,7 +4,8 @@ import Network
 
 class RelayViewController: UIViewController, CLLocationManagerDelegate {
     
-    // MARK: - UI锛堟繁鑹插崱鐗囬锛?    let titleLabel = UILabel()
+    // MARK: - UI（深色卡片风）
+    let titleLabel = UILabel()
     let statusPill = UILabel()
     let speedLabel = UILabel()
     let speedUnitLabel = UILabel()
@@ -14,7 +15,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     let hintLabel = UILabel()
     let cardView = UIView()
     
-    // MARK: - 鏍稿績
+    // MARK: - 核心
     let locManager = CLLocationManager()
     var listener: NWListener?
     var udpListener: NWListener?
@@ -49,12 +50,13 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     
     // MARK: - UI
     func buildUI() {
-        // 椤堕儴鏍囬 + 鐘舵€佽兌鍥?        titleLabel.text = "GPS 涓户"
+        // 顶部标题 + 状态胶囊
+        titleLabel.text = "GPS 中继"
         titleLabel.font = .boldSystemFont(ofSize: 22)
         titleLabel.textColor = .white
         titleLabel.textAlignment = .left
         
-        statusPill.text = " 鍚姩涓€?"
+        statusPill.text = " 启动中… "
         statusPill.font = .boldSystemFont(ofSize: 13)
         statusPill.textColor = .white
         statusPill.textAlignment = .center
@@ -66,7 +68,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         head.axis = .horizontal
         head.spacing = 12
         
-        // 閫熷害澶у崱
+        // 速度大卡
         cardView.backgroundColor = UIColor(red: 0.10, green: 0.14, blue: 0.19, alpha: 1.0)
         cardView.layer.cornerRadius = 18
         
@@ -75,12 +77,13 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         speedLabel.textAlignment = .center
         speedLabel.text = "0"
         
-        speedUnitLabel.text = "km/h  杞﹂€?
+        speedUnitLabel.text = "km/h  车速"
         speedUnitLabel.font = .systemFont(ofSize: 13)
         speedUnitLabel.textColor = UIColor(white: 0.7, alpha: 1.0)
         speedUnitLabel.textAlignment = .center
         
-        // 鏁版嵁琛?        latLonLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .medium)
+        // 数据行
+        latLonLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .medium)
         accLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .medium)
         brgLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .medium)
         [latLonLabel, accLabel, brgLabel].forEach {
@@ -89,7 +92,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             $0.numberOfLines = 1
         }
         
-        hintLabel.text = "杞︽満绔嬀閫夈€屽惎鐢ㄣ€嶇暀绌?IP 鍗冲彲鑷姩鍙戠幇"
+        hintLabel.text = "车机端勾选「启用」留空 IP 即可自动发现"
         hintLabel.font = .systemFont(ofSize: 12)
         hintLabel.textColor = UIColor(white: 0.45, alpha: 1.0)
         hintLabel.textAlignment = .center
@@ -127,11 +130,11 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             listener = try NWListener(using: .tcp, on: 8888)
             listener?.stateUpdateHandler = { state in
                 if case .ready = state {
-                    self.statusPill.text = " 鐩戝惉涓?:8888 "
+                    self.statusPill.text = " 监听中 :8888 "
                     self.statusPill.backgroundColor = self.pillBg
                 }
                 if case .failed = state {
-                    self.statusPill.text = " 绔彛鍗犵敤 "
+                    self.statusPill.text = " 端口占用 "
                     self.statusPill.backgroundColor = self.pillBgOff
                 }
             }
@@ -140,7 +143,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             }
             listener?.start(queue: .main)
         } catch {
-            statusPill.text = " 鍚姩澶辫触 "
+            statusPill.text = " 启动失败 "
         }
     }
     
@@ -181,8 +184,9 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         }
     }
     
-    // MARK: - UDP 鍙戠幇搴旂瓟锛?889锛?    // 杞︽満骞挎挱 "GPSRELAY-DISCOVER" 鍒版湰绔彛锛屾敹鍒板悗鍘熻矾鍥?"GPSRELAY-HERE"
-    // 鍥炲寘鍥炲埌杞︽満 8890 鍙戦€佺鍙ｏ紝杞︽満浠庢潵婧愬湴鍧€鎷垮埌鎵嬫満 IP
+    // MARK: - UDP 发现应答（8889）
+    // 车机广播 "GPSRELAY-DISCOVER" 到本端口，收到后原路回 "GPSRELAY-HERE"
+    // 回包回到车机 8890 发送端口，车机从来源地址拿到手机 IP
     func startDiscoveryListener() {
         do {
             let params = NWParameters.udp
@@ -216,7 +220,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         }
     }
     
-    // MARK: - 骞挎挱 GPS 浣嶇疆
+    // MARK: - 广播 GPS 位置
     func broadcastPosition() {
         guard !connections.isEmpty else { return }
         guard let loc = locManager.location, loc.coordinate.latitude != 0 else { return }
@@ -237,29 +241,29 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         }
     }
     
-    // MARK: - GPS 鍥炶皟
+    // MARK: - GPS 回调
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         refreshUI()
     }
     
-    // MARK: - UI 鍒锋柊
+    // MARK: - UI 刷新
     func refreshUI() {
         let loc = locManager.location
         speedLabel.text = String(format: "%.0f", lastCarSpeed)
         if let l = loc, l.coordinate.latitude != 0 {
-            latLonLabel.text = String(format: "%.5f掳N  %.5f掳E", l.coordinate.latitude, l.coordinate.longitude)
-            accLabel.text = String(format: "绮惧害 卤%.1f m", l.horizontalAccuracy)
-            brgLabel.text = String(format: "鑸悜 %.0f掳", l.course >= 0 ? l.course : 0)
+            latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
+            accLabel.text = String(format: "精度 ±%.1f m", l.horizontalAccuracy)
+            brgLabel.text = String(format: "航向 %.0f°", l.course >= 0 ? l.course : 0)
         } else {
-            latLonLabel.text = "GPS 绛夊緟瀹氫綅鈥?
-            accLabel.text = "绮惧害 --"
-            brgLabel.text = "鑸悜 --"
+            latLonLabel.text = "GPS 等待定位…"
+            accLabel.text = "精度 --"
+            brgLabel.text = "航向 --"
         }
         if connections.isEmpty {
-            statusPill.text = " 鐩戝惉涓?:8888 "
+            statusPill.text = " 监听中 :8888 "
             statusPill.backgroundColor = pillBg
         } else {
-            statusPill.text = " 宸茶繛鎺ヨ溅鏈?"
+            statusPill.text = " 已连接车机 "
             statusPill.backgroundColor = pillBg
         }
     }

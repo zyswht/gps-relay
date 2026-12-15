@@ -85,7 +85,10 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             if state == .ready {
                 self.receiveData(on: conn)
             }
-            if state == .failed || state == .cancelled {
+            if case .failed = state {
+                // 杩炴帴澶辫触
+            }
+            if state == .cancelled {
                 self.connections.removeAll { $0 === conn }
             }
         }

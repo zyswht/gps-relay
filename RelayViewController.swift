@@ -144,7 +144,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             speedLabel.text = "Speed: \(String(format: "%.1f", lastCarSpeed)) km/h"
             posLabel.text = "Pos: \(String(format: "%.5f,%.5f", l.coordinate.latitude, l.coordinate.longitude))"
             bearingLabel.text = "Bearing: \(String(format: "%.1f", l.course >= 0 ? l.course : 0)) deg"
-            accuracyLabel.text = "Acc: \(\u{00B1}\(String(format: "%.1f", l.horizontalAccuracy))m"
+            accuracyLabel.text = "Acc: " + String(format: "%.1f", l.horizontalAccuracy) + "m"
         } else {
             gpsLabel.text = "GPS: waiting..."
             speedLabel.text = "Speed: \(String(format: "%.1f", lastCarSpeed)) km/h"

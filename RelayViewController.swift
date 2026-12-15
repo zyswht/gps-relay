@@ -45,13 +45,31 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             self?.broadcastPosition()
             self?.refreshUI()
         }
+        // v1.1: 车机保活——3s 没收到车机数据包则判定连接死亡，主动断开让车机重连（IP 变化场景）
+        Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+            self?.pruneDeadConnections()
+        }
         refreshUI()
+    }
+    
+    var lastCarRxTs: TimeInterval = 0
+    
+    func pruneDeadConnections() {
+        let now = Date().timeIntervalSince1970
+        if lastCarRxTs > 0 && now - lastCarRxTs > 10 {
+            // 10s 无车机数据——连接已死，全部断开等车机重连（车机端 15s 失败后自动重新发现）
+            for c in connections {
+                c.cancel()
+            }
+            connections.removeAll()
+            lastCarRxTs = 0
+        }
     }
     
     // MARK: - UI
     func buildUI() {
-        // 顶部标题 + 状态胶囊
-        titleLabel.text = "GPS 中继"
+        // 顶部标题 + 版本 + 状态胶囊
+        titleLabel.text = "GPS 中继 v1.1"
         titleLabel.font = .boldSystemFont(ofSize: 22)
         titleLabel.textColor = .white
         titleLabel.textAlignment = .left
@@ -179,6 +197,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     
     func handleMessage(_ data: Data) {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        lastCarRxTs = Date().timeIntervalSince1970
         if let speed = json["speed"] as? Double {
             lastCarSpeed = speed
         }

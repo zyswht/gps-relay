@@ -1,14 +1,9 @@
-//
-//  RelayViewController.swift
-//  iOS GPS 涓户鈥斺€旇溅鏈哄彂 CAN 閫熷害杩涙潵锛屾墜鏈?GPS 瀹氫綅绠椾綅缃彂鍥炶溅鏈?//
-
 import UIKit
 import CoreLocation
 import Network
 
 class RelayViewController: UIViewController, CLLocationManagerDelegate {
     
-    // MARK: - UI
     let statusLabel = UILabel()
     let gpsLabel = UILabel()
     let speedLabel = UILabel()
@@ -16,25 +11,15 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     let bearingLabel = UILabel()
     let accuracyLabel = UILabel()
     
-    // MARK: - 鏍稿績
     let locManager = CLLocationManager()
     var listener: NWListener?
     var connections: [NWConnection] = []
     var lastCarSpeed: Double = 0.0
-    var lastGyroZ: Double = 0.0
-    var lastCarSpeedMs: Double = 0.0
-    
-    // 鎺ㄧ畻浣嶇疆锛堟墜鏈?GPS 涓洪敋 + CAN 閫熷害鎺ㄧ畻锛?    var anchorLat: Double = 0.0
-    var anchorLon: Double = 0.0
-    var anchorBearing: Double = 0.0
-    var anchorTime: TimeInterval = 0
-    var lastPosSent: TimeInterval = 0
     
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
         
-        // 甯冨眬
         let stack = UIStackView(arrangedSubviews: [statusLabel, gpsLabel, speedLabel, posLabel, bearingLabel, accuracyLabel])
         stack.axis = .vertical
         stack.spacing = 12
@@ -54,36 +39,33 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         bearingLabel.font = .systemFont(ofSize: 15)
         accuracyLabel.font = .systemFont(ofSize: 15)
         
-        // 瀹氫綅
         locManager.delegate = self
         locManager.desiredAccuracy = kCLLocationAccuracyBest
-        locManager.distanceFilter = 1.0  // 1 绫虫洿鏂颁竴娆?        locManager.allowsBackgroundLocationUpdates = true
+        locManager.distanceFilter = 1.0
+        locManager.allowsBackgroundLocationUpdates = true
         locManager.pausesLocationUpdatesAutomatically = false
         locManager.requestWhenInUseAuthorization()
         locManager.startUpdatingLocation()
         
-        // TCP Server
         startServer()
         
-        // 姣忕鍚戣溅鏈哄彂涓€娆?GPS 浣嶇疆
         Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.broadcastPosition()
         }
         
-        statusLabel.text = "涓户鍚姩涓?.."
+        statusLabel.text = "Starting..."
         updateUI()
     }
     
-    // MARK: - TCP Server
     func startServer() {
         do {
             listener = try NWListener(using: .tcp, on: 8888)
             listener?.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    self.statusLabel.text = "涓户灏辩华 (绔彛 8888)"
+                    self.statusLabel.text = "Ready (port 8888)"
                 case .failed(let error):
-                    self.statusLabel.text = "鍚姩澶辫触: \(error.localizedDescription)"
+                    self.statusLabel.text = "Error: \(error.localizedDescription)"
                 default:
                     break
                 }
@@ -93,7 +75,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             }
             listener?.start(queue: .main)
         } catch {
-            statusLabel.text = "绔彛鍗犵敤: \(error.localizedDescription)"
+            statusLabel.text = "Port error: \(error.localizedDescription)"
         }
     }
     
@@ -114,7 +96,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, isComplete, error in
             guard let self = self else { return }
             if let data = data, !data.isEmpty {
-                self.handleMessage(data, from: conn)
+                self.handleMessage(data)
             }
             if !isComplete {
                 self.receiveData(on: conn)
@@ -124,38 +106,21 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         }
     }
     
-    // MARK: - 娑堟伅澶勭悊
-    func handleMessage(_ data: Data, from conn: NWConnection) {
+    func handleMessage(_ data: Data) {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        
-        // 杞︽満鍙戞潵: {"speed": 15.0, "gyroZ": 0.003, "ts": 1234567890}
         if let speed = json["speed"] as? Double {
-            self.lastCarSpeed = speed
-            self.lastCarSpeedMs = speed / 3.6
+            lastCarSpeed = speed
         }
-        if let gyroZ = json["gyroZ"] as? Double {
-            self.lastGyroZ = gyroZ
-        }
-        
-        // 鐢ㄦ渶鏂?GPS 浣嶇疆浣滀负閿氱偣
-        if let loc = locManager.location, loc.coordinate.latitude != 0 {
-            self.anchorLat = loc.coordinate.latitude
-            self.anchorLon = loc.coordinate.longitude
-            self.anchorBearing = loc.course >= 0 ? loc.course : self.anchorBearing
-            self.anchorTime = Date().timeIntervalSince1970
-        }
-        
-        // 鍥炲彂浣嶇疆缁欒溅鏈?        broadcastPosition()
     }
     
-    // MARK: - 骞挎挱浣嶇疆缁欐墍鏈夎溅鏈鸿繛鎺?    func broadcastPosition() {
+    func broadcastPosition() {
         guard !connections.isEmpty else { return }
         guard let loc = locManager.location, loc.coordinate.latitude != 0 else { return }
         
         let response: [String: Any] = [
             "lat": loc.coordinate.latitude,
             "lon": loc.coordinate.longitude,
-            "bearing": loc.course >= 0 ? loc.course : anchorBearing,
+            "bearing": loc.course >= 0 ? loc.course : 0,
             "accuracy": loc.horizontalAccuracy,
             "speed": lastCarSpeed,
             "ts": Int(Date().timeIntervalSince1970 * 1000)
@@ -168,27 +133,24 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         }
     }
     
-    // MARK: - GPS 鏇存柊
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let loc = locations.last else { return }
         updateUI()
     }
     
-    // MARK: - UI 鏇存柊
     func updateUI() {
         let loc = locManager.location
         if let l = loc {
             gpsLabel.text = "GPS: \(String(format: "%.5f", l.coordinate.latitude)), \(String(format: "%.5f", l.coordinate.longitude))"
-            speedLabel.text = "閫熷害: \(String(format: "%.1f", lastCarSpeed)) km/h"
-            posLabel.text = "浣嶇疆: \(String(format: "%.5f,%.5f", l.coordinate.latitude, l.coordinate.longitude))"
-            bearingLabel.text = "鑸悜: \(String(format: "%.1f", l.course >= 0 ? l.course : 0))掳"
-            accuracyLabel.text = "绮惧害: 卤\(String(format: "%.1f", l.horizontalAccuracy))m"
+            speedLabel.text = "Speed: \(String(format: "%.1f", lastCarSpeed)) km/h"
+            posLabel.text = "Pos: \(String(format: "%.5f,%.5f", l.coordinate.latitude, l.coordinate.longitude))"
+            bearingLabel.text = "Bearing: \(String(format: "%.1f", l.course >= 0 ? l.course : 0)) deg"
+            accuracyLabel.text = "Acc: \(\u{00B1}\(String(format: "%.1f", l.horizontalAccuracy))m"
         } else {
-            gpsLabel.text = "GPS: 绛夊緟瀹氫綅..."
-            speedLabel.text = "閫熷害: \(String(format: "%.1f", lastCarSpeed)) km/h"
-            posLabel.text = "浣嶇疆: --"
-            bearingLabel.text = "鑸悜: --"
-            accuracyLabel.text = "绮惧害: --"
+            gpsLabel.text = "GPS: waiting..."
+            speedLabel.text = "Speed: \(String(format: "%.1f", lastCarSpeed)) km/h"
+            posLabel.text = "Pos: --"
+            bearingLabel.text = "Bearing: --"
+            accuracyLabel.text = "Acc: --"
         }
     }
 }

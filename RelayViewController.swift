@@ -18,6 +18,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     let ipCardView = UIView()
     
     // MARK: - 核心
+    static let relayVersion = "v1.4"  // v1.4: 广播给车机显示
     let locManager = CLLocationManager()
     var listener: NWListener?
     var udpListener: NWListener?
@@ -64,7 +65,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     // MARK: - UI
     func buildUI() {
         // 顶部标题 + 状态胶囊
-        titleLabel.text = "GPS 中继 v1.3"
+        titleLabel.text = "GPS 中继 \(RelayViewController.relayVersion)"
         titleLabel.font = .boldSystemFont(ofSize: 22)
         titleLabel.textColor = .white
         titleLabel.textAlignment = .left
@@ -307,6 +308,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             "bearing": loc.course >= 0 ? loc.course : 0,
             "accuracy": loc.horizontalAccuracy,
             "speed": lastCarSpeed,
+            "ver": RelayViewController.relayVersion,  // v1.4: 车机端显示手机版本
             "ts": Int(Date().timeIntervalSince1970 * 1000)
         ]
         

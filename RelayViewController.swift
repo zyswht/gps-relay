@@ -4,7 +4,7 @@ import Network
 
 class RelayViewController: UIViewController, CLLocationManagerDelegate {
     
-    // MARK: - UI（深色卡片风）
+    // MARK: - UI（深色卡片风 v1.2）
     let titleLabel = UILabel()
     let statusPill = UILabel()
     let speedLabel = UILabel()
@@ -12,8 +12,10 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     let latLonLabel = UILabel()
     let accLabel = UILabel()
     let brgLabel = UILabel()
+    let localIpLabel = UILabel()
     let hintLabel = UILabel()
     let cardView = UIView()
+    let ipCardView = UIView()
     
     // MARK: - 核心
     let locManager = CLLocationManager()
@@ -21,9 +23,14 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     var udpListener: NWListener?
     var connections: [NWConnection] = []
     var lastCarSpeed: Double = 0.0
+    var lastCarRxTs: TimeInterval = 0
     
     let pillBg = UIColor(red: 0.10, green: 0.45, blue: 0.25, alpha: 1.0)
     let pillBgOff = UIColor(red: 0.35, green: 0.20, blue: 0.20, alpha: 1.0)
+    let cardBg = UIColor(red: 0.10, green: 0.14, blue: 0.19, alpha: 1.0)
+    let textDim = UIColor(white: 0.55, alpha: 1.0)
+    let textMain = UIColor(white: 0.90, alpha: 1.0)
+    let accent = UIColor(red: 0.30, green: 0.85, blue: 0.55, alpha: 1.0)
     
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -32,10 +39,13 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         
         locManager.delegate = self
         locManager.desiredAccuracy = kCLLocationAccuracyBest
-        locManager.distanceFilter = 1.0
+        locManager.distanceFilter = kCLDistanceFilterNone  // v1.2: 无过滤——每拍都回调，界面数据活起来
+        locManager.activityType = .otherNavigation
         locManager.allowsBackgroundLocationUpdates = true
         locManager.pausesLocationUpdatesAutomatically = false
-        locManager.requestWhenInUseAuthorization()
+        if locManager.authorizationStatus == .notDetermined {
+            locManager.requestWhenInUseAuthorization()
+        }
         locManager.startUpdatingLocation()
         
         startServer()
@@ -45,31 +55,16 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             self?.broadcastPosition()
             self?.refreshUI()
         }
-        // v1.1: 车机保活——3s 没收到车机数据包则判定连接死亡，主动断开让车机重连（IP 变化场景）
         Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
             self?.pruneDeadConnections()
         }
         refreshUI()
     }
     
-    var lastCarRxTs: TimeInterval = 0
-    
-    func pruneDeadConnections() {
-        let now = Date().timeIntervalSince1970
-        if lastCarRxTs > 0 && now - lastCarRxTs > 10 {
-            // 10s 无车机数据——连接已死，全部断开等车机重连（车机端 15s 失败后自动重新发现）
-            for c in connections {
-                c.cancel()
-            }
-            connections.removeAll()
-            lastCarRxTs = 0
-        }
-    }
-    
     // MARK: - UI
     func buildUI() {
-        // 顶部标题 + 版本 + 状态胶囊
-        titleLabel.text = "GPS 中继 v1.1"
+        // 顶部标题 + 状态胶囊
+        titleLabel.text = "GPS 中继 v1.2"
         titleLabel.font = .boldSystemFont(ofSize: 22)
         titleLabel.textColor = .white
         titleLabel.textAlignment = .left
@@ -87,42 +82,59 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         head.spacing = 12
         
         // 速度大卡
-        cardView.backgroundColor = UIColor(red: 0.10, green: 0.14, blue: 0.19, alpha: 1.0)
+        cardView.backgroundColor = cardBg
         cardView.layer.cornerRadius = 18
         
         speedLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 64, weight: .bold)
-        speedLabel.textColor = UIColor(red: 0.30, green: 0.85, blue: 0.55, alpha: 1.0)
+        speedLabel.textColor = accent
         speedLabel.textAlignment = .center
         speedLabel.text = "0"
         
-        speedUnitLabel.text = "km/h  车速"
-        speedUnitLabel.font = .systemFont(ofSize: 13)
-        speedUnitLabel.textColor = UIColor(white: 0.7, alpha: 1.0)
+        speedUnitLabel.text = "km/h · 车机 CAN 车速"
+        speedUnitLabel.font = .systemFont(ofSize: 12)
+        speedUnitLabel.textColor = textDim
         speedUnitLabel.textAlignment = .center
         
-        // 数据行
-        latLonLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .medium)
-        accLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .medium)
-        brgLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .medium)
+        latLonLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 16, weight: .medium)
+        accLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 16, weight: .medium)
+        brgLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 16, weight: .medium)
         [latLonLabel, accLabel, brgLabel].forEach {
-            $0.textColor = UIColor(white: 0.85, alpha: 1.0)
+            $0.textColor = textMain
             $0.textAlignment = .center
             $0.numberOfLines = 1
         }
         
-        hintLabel.text = "车机端勾选「启用」留空 IP 即可自动发现"
+        let dataStack = UIStackView(arrangedSubviews: [speedLabel, speedUnitLabel, UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 8)), latLonLabel, accLabel, brgLabel])
+        dataStack.axis = .vertical
+        dataStack.spacing = 10
+        dataStack.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(dataStack)
+        
+        // 本机 IP 卡
+        ipCardView.backgroundColor = cardBg
+        ipCardView.layer.cornerRadius = 14
+        let ipTitle = UILabel()
+        ipTitle.text = "本机 IP（车机连这个）"
+        ipTitle.font = .systemFont(ofSize: 12)
+        ipTitle.textColor = textDim
+        ipTitle.textAlignment = .center
+        localIpLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 24, weight: .bold)
+        localIpLabel.textColor = accent
+        localIpLabel.textAlignment = .center
+        localIpLabel.text = "获取中…"
+        let ipStack = UIStackView(arrangedSubviews: [ipTitle, localIpLabel])
+        ipStack.axis = .vertical
+        ipStack.spacing = 6
+        ipStack.translatesAutoresizingMaskIntoConstraints = false
+        ipCardView.addSubview(ipStack)
+        
+        hintLabel.text = "车机端勾「启用」IP 留空 → 自动发现（需同一 WiFi）"
         hintLabel.font = .systemFont(ofSize: 12)
         hintLabel.textColor = UIColor(white: 0.45, alpha: 1.0)
         hintLabel.textAlignment = .center
         hintLabel.numberOfLines = 0
         
-        let dataStack = UIStackView(arrangedSubviews: [speedLabel, speedUnitLabel, UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 10)), latLonLabel, accLabel, brgLabel])
-        dataStack.axis = .vertical
-        dataStack.spacing = 8
-        dataStack.translatesAutoresizingMaskIntoConstraints = false
-        cardView.addSubview(dataStack)
-        
-        let root = UIStackView(arrangedSubviews: [head, cardView, hintLabel])
+        let root = UIStackView(arrangedSubviews: [head, cardView, ipCardView, hintLabel])
         root.axis = .vertical
         root.spacing = 16
         root.translatesAutoresizingMaskIntoConstraints = false
@@ -134,12 +146,47 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             root.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
             statusPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
             statusPill.heightAnchor.constraint(equalToConstant: 26),
-            cardView.heightAnchor.constraint(greaterThanOrEqualToConstant: 240),
-            dataStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 24),
+            cardView.heightAnchor.constraint(greaterThanOrEqualToConstant: 250),
+            dataStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 26),
             dataStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
             dataStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
             dataStack.bottomAnchor.constraint(lessThanOrEqualTo: cardView.bottomAnchor, constant: -20),
+            ipStack.topAnchor.constraint(equalTo: ipCardView.topAnchor, constant: 16),
+            ipStack.leadingAnchor.constraint(equalTo: ipCardView.leadingAnchor, constant: 16),
+            ipStack.trailingAnchor.constraint(equalTo: ipCardView.trailingAnchor, constant: -16),
+            ipStack.bottomAnchor.constraint(lessThanOrEqualTo: ipCardView.bottomAnchor, constant: -16),
         ])
+    }
+    
+    // v1.2: 取 WiFi 本机 IP
+    func getLocalIp() -> String {
+        var address: String?
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        if getifaddrs(&ifaddr) == 0 {
+            var ptr = ifaddr
+            while let p = ptr {
+                let iface = p.pointee
+                if let sa = iface.ifa_addr,
+                   (iface.ifa_flags & UInt32(IFF_UP)) == UInt32(IFF_UP),
+                   Int32(sa.pointee.sa_family) == AF_INET,
+                   let name = String(validatingUTF8: iface.ifa_name),
+                   name.hasPrefix("en") {
+                    var addr = UnsafeRawPointer(sa).load(as: sockaddr_in.self)
+                    if addr.sin_addr.s_addr != INADDR_ANY {
+                        var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                        if inet_ntop(AF_INET, &addr.sin_addr, &buf, socklen_t(INET_ADDRSTRLEN)) != nil {
+                            let s = String(cString: buf)
+                            if !s.hasPrefix("127.") {
+                                address = s
+                            }
+                        }
+                    }
+                }
+                ptr = p.pointee.ifa_next
+            }
+            freeifaddrs(ifaddr)
+        }
+        return address ?? "未获取到（检查 WiFi）"
     }
     
     // MARK: - TCP Server (8888)
@@ -203,9 +250,19 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         }
     }
     
+    // v1.1: 车机保活——10s 没收到车机数据则断开等重连
+    func pruneDeadConnections() {
+        let now = Date().timeIntervalSince1970
+        if lastCarRxTs > 0 && now - lastCarRxTs > 10 {
+            for c in connections {
+                c.cancel()
+            }
+            connections.removeAll()
+            lastCarRxTs = 0
+        }
+    }
+    
     // MARK: - UDP 发现应答（8889）
-    // 车机广播 "GPSRELAY-DISCOVER" 到本端口，收到后原路回 "GPSRELAY-HERE"
-    // 回包回到车机 8890 发送端口，车机从来源地址拿到手机 IP
     func startDiscoveryListener() {
         do {
             let params = NWParameters.udp
@@ -262,7 +319,20 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     
     // MARK: - GPS 回调
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        refreshUI()
+        // v1.2: 每拍直接刷——坐标/航向实时动
+        if let l = locations.last {
+            latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
+            accLabel.text = String(format: "精度 ±%.1f m", l.horizontalAccuracy)
+            brgLabel.text = String(format: "航向 %.0f°", l.course >= 0 ? l.course : 0)
+        }
+    }
+    
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        if let cle = error as? CLError, cle.code == .denied {
+            latLonLabel.text = "定位权限被拒——去设置开启"
+            accLabel.text = "设置 → 隐私 → 定位"
+            brgLabel.text = "授权「使用期间」"
+        }
     }
     
     // MARK: - UI 刷新
@@ -285,5 +355,6 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             statusPill.text = " 已连接车机 "
             statusPill.backgroundColor = pillBg
         }
+        localIpLabel.text = getLocalIp()
     }
 }

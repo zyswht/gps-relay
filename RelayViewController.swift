@@ -64,7 +64,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     // MARK: - UI
     func buildUI() {
         // 顶部标题 + 状态胶囊
-        titleLabel.text = "GPS 中继 v1.2"
+        titleLabel.text = "GPS 中继 v1.3"
         titleLabel.font = .boldSystemFont(ofSize: 22)
         titleLabel.textColor = .white
         titleLabel.textAlignment = .left
@@ -322,7 +322,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         // v1.2: 每拍直接刷——坐标/航向实时动
         if let l = locations.last {
             latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
-            accLabel.text = String(format: "精度 ±%.1f m", l.horizontalAccuracy)
+            accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
             brgLabel.text = String(format: "航向 %.0f°", l.course >= 0 ? l.course : 0)
         }
     }
@@ -341,7 +341,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         speedLabel.text = String(format: "%.0f", lastCarSpeed)
         if let l = loc, l.coordinate.latitude != 0 {
             latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
-            accLabel.text = String(format: "精度 ±%.1f m", l.horizontalAccuracy)
+            accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
             brgLabel.text = String(format: "航向 %.0f°", l.course >= 0 ? l.course : 0)
         } else {
             latLonLabel.text = "GPS 等待定位…"

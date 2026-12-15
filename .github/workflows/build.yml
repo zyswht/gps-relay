@@ -59,6 +59,8 @@ jobs:
                   <key>NSAllowsLocalNetworking</key>
                   <true/>
               </dict>
+              <key>NSLocalNetworkUsageDescription</key>
+              <string>Need local network access to communicate with car head unit</string>
           </dict>
           </plist>
           PLISTEOF

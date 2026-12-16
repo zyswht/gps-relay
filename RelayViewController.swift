@@ -166,7 +166,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     let compassView = CompassView()
 
     // MARK: - 核心
-    static let relayVersion = "v2.12"
+    static let relayVersion = "v2.13"
     let locManager = CLLocationManager()
     var lastHeading: Double = -1.0
     var lastHeadingAcc: Double = -1.0

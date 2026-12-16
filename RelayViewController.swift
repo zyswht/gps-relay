@@ -1,6 +1,7 @@
 import UIKit
 import CoreLocation
 import Network
+import MobileCoreServices
 
 class RelayViewController: UIViewController, CLLocationManagerDelegate {
     
@@ -406,8 +407,8 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
 
     // v1.9: 选文件上传到车机 /sdcard/WirelessTransmission/
     @objc func pickFile() {
-        // v2.2: asCopy=true——文件复制到 App 临时目录，确保可读
-        filePicker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
+        // v2.3: 用旧 API（documentTypes 字符串）——更兼容 AltStore/SideStore 重签环境
+        filePicker = UIDocumentPickerViewController(documentTypes: ["public.data"], in: .import)
         filePicker?.delegate = self
         present(filePicker!, animated: true)
     }

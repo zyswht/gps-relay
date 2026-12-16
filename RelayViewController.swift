@@ -432,6 +432,45 @@ extension RelayViewController: UIDocumentPickerDelegate {
             uploadProgressLabel.text = "读取文件失败"
             return
         }
+        // v2.5: 文件名只取纯文件名部分（去路径），不编码——车机侧 UTF-8 接收
+        let fileName = url.lastPathComponent
+        let fileSize = data.count
+        uploadProgressLabel.text = "上传中：\(fileName) (\(fileSize) 字节)…"
+        // v2.5: 分片发送——大文件一次 send 会失败，每 256KB 一片
+        let chunkSize = 256 * 1024
+        var offset = 0
+        let base64 = data.base64EncodedString()
+        let totalChunks = (base64.count + chunkSize - 1) / chunkSize
+        var currentChunk = 0
+        // 先发头
+        let header = "FILE:\(fileName):\(fileSize):\(base64.count)\n"
+        let headerData = header.data(using: .utf8)!
+        let conn = connections.first!
+        conn.send(content: headerData, completion: .contentProcessed { _ in
+            // 分片发 base64 内容
+            self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks, currentChunk: 0, conn: conn)
+        })
+    }
+    
+    // v2.5: 分片发送——每 256KB 一片，发完一片发下一片
+    func sendChunks(base64: String, chunkSize: Int, totalChunks: Int, currentChunk: Int, conn: NWConnection) {
+        guard currentChunk < totalChunks else {
+            uploadProgressLabel.text = "✓ 上传完成 → 车机 /sdcard/WirelessTransmission/"
+            return
+        }
+        let start = currentChunk * chunkSize
+        let end = min(start + chunkSize, base64.count)
+        let chunk = String(base64[base64.index(base64.startIndex, offsetBy: start)..<base64.index(base64.startIndex, offsetBy: end)])
+        conn.send(content: chunk.data(using: .utf8)!, completion: .contentProcessed { _ in
+            self.uploadProgressLabel.text = "上传中：\(currentChunk + 1)/\(totalChunks) 片…"
+            self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks, currentChunk: currentChunk + 1, conn: conn)
+        })
+    }
+        uploadProgressLabel.text = "读取文件…"
+        guard let data = try? Data(contentsOf: url) else {
+            uploadProgressLabel.text = "读取文件失败"
+            return
+        }
         let fileName = url.lastPathComponent
         let fileSize = data.count
         uploadProgressLabel.text = "上传中：\(fileName) (\(fileSize) 字节)…"

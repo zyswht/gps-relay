@@ -22,6 +22,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     let locManager = CLLocationManager()
     var lastHeading: Double = -1.0  // v1.7: 磁力计航向（trueHeading）
     var lastHeadingAcc: Double = -1.0  // v1.7: 磁力计航向精度（度，<30 才可信）
+    var uploadProgressLabel: UILabel!  // v1.9: 上传进度提示
     var listener: NWListener?
     var udpListener: NWListener?
     var connections: [NWConnection] = []
@@ -139,7 +140,25 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         hintLabel.textAlignment = .center
         hintLabel.numberOfLines = 0
         
-        let root = UIStackView(arrangedSubviews: [head, cardView, ipCardView, hintLabel])
+        // v1.9: 文件上传——选文件发到车机 /sdcard/WirelessTransmission/
+        let uploadBtn = UIButton(type: .system)
+        uploadBtn.setTitle("上传文件到车机", for: .normal)
+        uploadBtn.titleLabel?.font = .boldSystemFont(ofSize: 16)
+        uploadBtn.tintColor = accent
+        uploadBtn.addTarget(self, action: #selector(pickFile), for: .touchUpInside)
+        
+        uploadProgressLabel = UILabel()
+        uploadProgressLabel.font = .systemFont(ofSize: 13)
+        uploadProgressLabel.textColor = textDim
+        uploadProgressLabel.textAlignment = .center
+        uploadProgressLabel.text = ""
+        uploadProgressLabel.numberOfLines = 0
+        
+        let uploadStack = UIStackView(arrangedSubviews: [uploadBtn, uploadProgressLabel])
+        uploadStack.axis = .vertical
+        uploadStack.spacing = 8
+        
+        let root = UIStackView(arrangedSubviews: [head, cardView, ipCardView, hintLabel, uploadStack])
         root.axis = .vertical
         root.spacing = 16
         root.translatesAutoresizingMaskIntoConstraints = false
@@ -200,7 +219,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             listener = try NWListener(using: .tcp, on: 8888)
             listener?.stateUpdateHandler = { state in
                 if case .ready = state {
-                    self.statusPill.text = " 监听中 :8888 "
+                    self.statusPill.text = " 连接中… "
                     self.statusPill.backgroundColor = self.pillBg
                 }
                 if case .failed = state {
@@ -365,7 +384,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             brgLabel.text = "航向 --"
         }
         if connections.isEmpty {
-            statusPill.text = " 监听中 :8888 "
+            statusPill.text = " 连接中… "
             statusPill.backgroundColor = pillBg
         } else {
             statusPill.text = " 已连接车机 "
@@ -379,5 +398,42 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         let dirs = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"]
         let idx = Int((deg + 22.5) / 45.0) % 8
         return dirs[idx]
+    }
+
+    // v1.9: 选文件上传到车机 /sdcard/WirelessTransmission/
+    @objc func pickFile() {
+        let picker = UIDocumentPickerViewController(forExporting: [])
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+}
+
+// v1.9: 文件上传委托
+extension RelayViewController: UIDocumentPickerDelegate {
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        uploadFile(url)
+    }
+
+    func uploadFile(_ url: URL) {
+        guard !connections.isEmpty else {
+            uploadProgressLabel.text = "未连接车机，无法上传"
+            return
+        }
+        uploadProgressLabel.text = "读取文件…"
+        guard let data = try? Data(contentsOf: url) else {
+            uploadProgressLabel.text = "读取文件失败"
+            return
+        }
+        let fileName = url.lastPathComponent
+        let fileSize = data.count
+        uploadProgressLabel.text = "上传中：\(fileName) (\(fileSize) 字节)…"
+        // 协议：FILE:<name>:<size>\n 然后发文件内容
+        var header = "FILE:\(fileName):\(fileSize)\n".data(using: .utf8)!
+        var fullData = header + data
+        let conn = connections.first!
+        conn.send(content: fullData, completion: .contentProcessed { _ in
+            self.uploadProgressLabel.text = "✓ \(fileName) 上传完成 → 车机 /sdcard/WirelessTransmission/"
+        })
     }
 }

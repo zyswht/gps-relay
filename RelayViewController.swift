@@ -23,11 +23,18 @@ class CompassView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
+        setNeedsDisplay()  // v2.11: 确保首次绘制
     }
     
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         backgroundColor = .clear
+        setNeedsDisplay()
+    }
+    
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        setNeedsDisplay()  // v2.11: AutoLayout 完成后重绘
     }
     
     override func draw(_ rect: CGRect) {
@@ -73,30 +80,34 @@ class CompassView: UIView {
         "S".draw(at: CGPoint(x: cx - 6, y: cy + radius - 7), withAttributes: labelAttrs)
         "W".draw(at: CGPoint(x: cx - radius - 6, y: cy - 7), withAttributes: labelAttrs)
         
-        // 指针——红色北半 + 白色南半
+        // 指针——红色北半 + 白色南半（直接算坐标，不用 transform）
         let needleRad = radius - 10
-        let radians = -smoothedHeading * .pi / 180
-        var transform = CGAffineTransform(translationX: -cx, y: -cy)
-        transform = transform.rotated(by: radians)
-        transform = transform.translatedBy(x: cx, y: cy)
+        let headingRad = smoothedHeading * .pi / 180
+        let sinH = sin(headingRad)
+        let cosH = cos(headingRad)
         
-        // 北半（红）
+        // 北半（红）——tip 在 heading 方向
+        let tipX = cx + sinH * needleRad
+        let tipY = cy - cosH * needleRad
+        // 底座垂直于指针方向
+        let perpX = cosH * 8
+        let perpY = sinH * 8
         let northPath = UIBezierPath()
-        northPath.move(to: CGPoint(x: cx, y: cy - needleRad))
-        northPath.addLine(to: CGPoint(x: cx - 5, y: cy))
-        northPath.addLine(to: CGPoint(x: cx + 5, y: cy))
+        northPath.move(to: CGPoint(x: tipX, y: tipY))
+        northPath.addLine(to: CGPoint(x: cx - perpX, y: cy - perpY))
+        northPath.addLine(to: CGPoint(x: cx + perpX, y: cy + perpY))
         northPath.close()
-        northPath.apply(transform)
         UIColor(red: 0.90, green: 0.30, blue: 0.30, alpha: 1.0).setFill()
         northPath.fill()
         
-        // 南半（白）
+        // 南半（白）——tip 在反方向
+        let tipSX = cx - sinH * needleRad
+        let tipSY = cy + cosH * needleRad
         let southPath = UIBezierPath()
-        southPath.move(to: CGPoint(x: cx, y: cy + needleRad))
-        southPath.addLine(to: CGPoint(x: cx - 5, y: cy))
-        southPath.addLine(to: CGPoint(x: cx + 5, y: cy))
+        southPath.move(to: CGPoint(x: tipSX, y: tipSY))
+        southPath.addLine(to: CGPoint(x: cx - perpX, y: cy - perpY))
+        southPath.addLine(to: CGPoint(x: cx + perpX, y: cy + perpY))
         southPath.close()
-        southPath.apply(transform)
         UIColor(white: 0.75, alpha: 1.0).setFill()
         southPath.fill()
         

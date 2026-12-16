@@ -466,21 +466,4 @@ extension RelayViewController: UIDocumentPickerDelegate {
             self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks, currentChunk: currentChunk + 1, conn: conn)
         })
     }
-        uploadProgressLabel.text = "读取文件…"
-        guard let data = try? Data(contentsOf: url) else {
-            uploadProgressLabel.text = "读取文件失败"
-            return
-        }
-        let fileName = url.lastPathComponent
-        let fileSize = data.count
-        uploadProgressLabel.text = "上传中：\(fileName) (\(fileSize) 字节)…"
-        // v2.4: base64 编码传输——避免二进制内容经 StringBuilder 损坏
-        let base64 = data.base64EncodedString()
-        let header = "FILE:\(fileName):\(fileSize):\(base64.count)\n"
-        let fullData = (header + base64).data(using: .utf8)!
-        let conn = connections.first!
-        conn.send(content: fullData, completion: .contentProcessed { _ in
-            self.uploadProgressLabel.text = "✓ \(fileName) 上传完成 → 车机 /sdcard/WirelessTransmission/"
-        })
-    }
 }

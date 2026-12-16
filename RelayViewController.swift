@@ -325,7 +325,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         if let l = locations.last {
             latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
             accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
-            brgLabel.text = String(format: "航向 %.0f°", l.course >= 0 ? l.course : 0)
+            brgLabel.text = String(format: "航向 %.0f°%@", l.course >= 0 ? l.course : 0, degToDir(l.course >= 0 ? l.course : 0))
         }
     }
     
@@ -344,7 +344,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         if let l = loc, l.coordinate.latitude != 0 {
             latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
             accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
-            brgLabel.text = String(format: "航向 %.0f°", l.course >= 0 ? l.course : 0)
+            brgLabel.text = String(format: "航向 %.0f°%@", l.course >= 0 ? l.course : 0, degToDir(l.course >= 0 ? l.course : 0))
         } else {
             latLonLabel.text = "GPS 等待定位…"
             accLabel.text = "精度 --"
@@ -358,5 +358,12 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             statusPill.backgroundColor = pillBg
         }
         localIpLabel.text = getLocalIp()
+    }
+
+    // v1.6: 航向方向文字
+    func degToDir(_ deg: Double) -> String {
+        let dirs = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"]
+        let idx = Int((deg + 22.5) / 45.0) % 8
+        return dirs[idx]
     }
 }

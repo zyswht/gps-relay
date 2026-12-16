@@ -54,6 +54,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         }
         locManager.startUpdatingLocation()
         // v1.7: 磁力计航向——校准车机陀螺漂移
+        locManager.headingFilter = 5  // v2.7: 每 5° 变化触发回调，静止时也能感知旋转
         locManager.startUpdatingHeading()
         
         startServer()
@@ -355,7 +356,9 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         if let l = locations.last {
             latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
             accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
-            brgLabel.text = String(format: "航向 %.0f°%@", l.course >= 0 ? l.course : 0, degToDir(l.course >= 0 ? l.course : 0))
+            // v2.7: GPS course 无效（静止）时用磁力计航向兜底——指南针随手机旋转
+            let displayBrg = l.course >= 0 ? l.course : (lastHeading >= 0 ? lastHeading : 0)
+            brgLabel.text = String(format: "航向 %.0f°%@", displayBrg, degToDir(displayBrg))
         }
     }
     
@@ -385,7 +388,9 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         if let l = loc, l.coordinate.latitude != 0 {
             latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
             accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
-            brgLabel.text = String(format: "航向 %.0f°%@", l.course >= 0 ? l.course : 0, degToDir(l.course >= 0 ? l.course : 0))
+            // v2.7: GPS course 无效时用磁力计航向兜底
+            let displayBrg2 = l.course >= 0 ? l.course : (lastHeading >= 0 ? lastHeading : 0)
+            brgLabel.text = String(format: "航向 %.0f°%@", displayBrg2, degToDir(displayBrg2))
         } else {
             latLonLabel.text = "GPS 等待定位…"
             accLabel.text = "精度 --"

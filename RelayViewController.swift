@@ -3,6 +3,97 @@ import CoreLocation
 import Network
 import MobileCoreServices
 
+// v2.8: 指南针视图——随磁力计航向旋转
+class CompassView: UIView {
+    var heading: Double = 0 {
+        didSet { setNeedsDisplay() }
+    }
+    
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+    }
+    
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        backgroundColor = .clear
+    }
+    
+    override func draw(_ rect: CGRect) {
+        let cx = rect.midX
+        let cy = rect.midY
+        let radius = min(rect.width, rect.height) / 2 - 14
+        
+        // 背景圆
+        let bgRect = CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2)
+        let bgPath = UIBezierPath(ovalIn: bgRect)
+        UIColor(white: 0.08, alpha: 1.0).setFill()
+        bgPath.fill()
+        UIColor(white: 0.25, alpha: 1.0).setStroke()
+        bgPath.lineWidth = 2
+        bgPath.stroke()
+        
+        // 刻度线（每 30°）
+        for i in 0..<12 {
+            let angle = (Double(i) * 30.0 - 90.0) * .pi / 180
+            let isMajor = (i % 3 == 0)
+            let innerR = radius - (isMajor ? 12 : 7)
+            let x1 = cx + cos(angle) * (radius - 3)
+            let y1 = cy + sin(angle) * (radius - 3)
+            let x2 = cx + cos(angle) * innerR
+            let y2 = cy + sin(angle) * innerR
+            let tickPath = UIBezierPath()
+            tickPath.move(to: CGPoint(x: x1, y: y1))
+            tickPath.addLine(to: CGPoint(x: x2, y: y2))
+            UIColor(white: isMajor ? 0.45 : 0.25, alpha: 1.0).setStroke()
+            tickPath.lineWidth = isMajor ? 2 : 1
+            tickPath.stroke()
+        }
+        
+        // N/E/S/W 标签
+        let labelAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.boldSystemFont(ofSize: 13),
+            .foregroundColor: UIColor(white: 0.55, alpha: 1.0)
+        ]
+        "N".draw(at: CGPoint(x: cx - 6, y: cy - radius - 18), withAttributes: labelAttrs)
+        "E".draw(at: CGPoint(x: cx + radius - 6, y: cy - 7), withAttributes: labelAttrs)
+        "S".draw(at: CGPoint(x: cx - 6, y: cy + radius - 7), withAttributes: labelAttrs)
+        "W".draw(at: CGPoint(x: cx - radius - 6, y: cy - 7), withAttributes: labelAttrs)
+        
+        // 指针——红色北半 + 白色南半
+        let needleRad = radius - 10
+        let radians = -heading * .pi / 180
+        var transform = CGAffineTransform(translationX: -cx, y: -cy)
+        transform = transform.rotated(by: radians)
+        transform = transform.translatedBy(x: cx, y: cy)
+        
+        // 北半（红）
+        let northPath = UIBezierPath()
+        northPath.move(to: CGPoint(x: cx, y: cy - needleRad))
+        northPath.addLine(to: CGPoint(x: cx - 5, y: cy))
+        northPath.addLine(to: CGPoint(x: cx + 5, y: cy))
+        northPath.close()
+        northPath.apply(transform)
+        UIColor(red: 0.90, green: 0.30, blue: 0.30, alpha: 1.0).setFill()
+        northPath.fill()
+        
+        // 南半（白）
+        let southPath = UIBezierPath()
+        southPath.move(to: CGPoint(x: cx, y: cy + needleRad))
+        southPath.addLine(to: CGPoint(x: cx - 5, y: cy))
+        southPath.addLine(to: CGPoint(x: cx + 5, y: cy))
+        southPath.close()
+        southPath.apply(transform)
+        UIColor(white: 0.75, alpha: 1.0).setFill()
+        southPath.fill()
+        
+        // 中心点
+        let centerPath = UIBezierPath(ovalIn: CGRect(x: cx - 3, y: cy - 3, width: 6, height: 6))
+        UIColor.white.setFill()
+        centerPath.fill()
+    }
+}
+
 class RelayViewController: UIViewController, CLLocationManagerDelegate {
     
     // MARK: - UI（深色卡片风 v1.2）
@@ -17,9 +108,10 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     let hintLabel = UILabel()
     let cardView = UIView()
     let ipCardView = UIView()
+    let compassView = CompassView()  // v2.8: 指南针
     
     // MARK: - 核心
-    static let relayVersion = "v1.7"  // 广播给车机显示
+    static let relayVersion = "v2.8"  // 广播给车机显示
     let locManager = CLLocationManager()
     var lastHeading: Double = -1.0  // v1.7: 磁力计航向（trueHeading）
     var lastHeadingAcc: Double = -1.0  // v1.7: 磁力计航向精度（度，<30 才可信）
@@ -164,7 +256,25 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         uploadStack.axis = .vertical
         uploadStack.spacing = 8
         
-        let root = UIStackView(arrangedSubviews: [head, cardView, ipCardView, hintLabel, uploadStack])
+        // v2.8: 指南针卡
+        compassView.backgroundColor = cardBg
+        compassView.layer.cornerRadius = 18
+        let compassSize = CGSize(width: 170, height: 170)
+        compassView.frame = CGRect(origin: .zero, size: compassSize)
+        
+        let compassCard = UIView()
+        compassCard.backgroundColor = cardBg
+        compassCard.layer.cornerRadius = 18
+        compassCard.addSubview(compassView)
+        compassView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            compassView.centerXAnchor.constraint(equalTo: compassCard.centerXAnchor),
+            compassView.centerYAnchor.constraint(equalTo: compassCard.centerYAnchor),
+            compassView.widthAnchor.constraint(equalToConstant: 170),
+            compassView.heightAnchor.constraint(equalToConstant: 170),
+        ])
+        
+        let root = UIStackView(arrangedSubviews: [head, cardView, compassCard, ipCardView, hintLabel, uploadStack])
         root.axis = .vertical
         root.spacing = 16
         root.translatesAutoresizingMaskIntoConstraints = false
@@ -185,6 +295,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             ipStack.leadingAnchor.constraint(equalTo: ipCardView.leadingAnchor, constant: 16),
             ipStack.trailingAnchor.constraint(equalTo: ipCardView.trailingAnchor, constant: -16),
             ipStack.bottomAnchor.constraint(lessThanOrEqualTo: ipCardView.bottomAnchor, constant: -16),
+            compassCard.heightAnchor.constraint(equalToConstant: 210),
         ])
     }
     
@@ -359,6 +470,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             // v2.7: GPS course 无效（静止）时用磁力计航向兜底——指南针随手机旋转
             let displayBrg = l.course >= 0 ? l.course : (lastHeading >= 0 ? lastHeading : 0)
             brgLabel.text = String(format: "航向 %.0f°%@", displayBrg, degToDir(displayBrg))
+            compassView.heading = displayBrg
         }
     }
     
@@ -371,6 +483,10 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             lastHeading = newHeading.magneticHeading
         }
         lastHeadingAcc = newHeading.headingAccuracy
+        // v2.8: 磁力计回调时立即更新指南针——旋转手机指南针实时跟随
+        if lastHeading >= 0 {
+            compassView.heading = lastHeading
+        }
     }
     
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
@@ -388,13 +504,18 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         if let l = loc, l.coordinate.latitude != 0 {
             latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
             accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
-            // v2.7: GPS course 无效时用磁力计航向兜底
-            let displayBrg2 = l.course >= 0 ? l.course : (lastHeading >= 0 ? lastHeading : 0)
-            brgLabel.text = String(format: "航向 %.0f°%@", displayBrg2, degToDir(displayBrg2))
+        // v2.8: 指南针也更新
+        let displayBrg2 = l.course >= 0 ? l.course : (lastHeading >= 0 ? lastHeading : 0)
+        brgLabel.text = String(format: "航向 %.0f°%@", displayBrg2, degToDir(displayBrg2))
+        compassView.heading = displayBrg2
         } else {
             latLonLabel.text = "GPS 等待定位…"
             accLabel.text = "精度 --"
             brgLabel.text = "航向 --"
+            // v2.8: GPS 没定位也更新指南针——磁力计航向仍可用
+            if lastHeading >= 0 {
+                compassView.heading = lastHeading
+            }
         }
         if connections.isEmpty {
             statusPill.text = " 连接中… "

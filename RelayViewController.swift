@@ -359,12 +359,15 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         }
     }
     
-    // v1.7: 磁力计航向——校准车机陀螺漂移
+    // v1.7/v2.6: 磁力计航向——校准车机陀螺漂移
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
+        // trueHeading 需要定位服务算磁偏角——定位没启动时无效，用 magneticHeading 兜底
         if newHeading.trueHeading >= 0 {
             lastHeading = newHeading.trueHeading
-            lastHeadingAcc = newHeading.headingAccuracy  // v1.7: 精度（度）
+        } else if newHeading.headingAccuracy >= 0 {
+            lastHeading = newHeading.magneticHeading
         }
+        lastHeadingAcc = newHeading.headingAccuracy
     }
     
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

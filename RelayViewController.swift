@@ -406,8 +406,8 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
 
     // v1.9: 选文件上传到车机 /sdcard/WirelessTransmission/
     @objc func pickFile() {
-        // v2.0: 打开手机文件选择器——选文件后上传到车机
-        filePicker = UIDocumentPickerViewController(forOpeningContentTypes: [.data])
+        // v2.2: asCopy=true——文件复制到 App 临时目录，确保可读
+        filePicker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
         filePicker?.delegate = self
         present(filePicker!, animated: true)
     }
@@ -416,6 +416,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
 // v1.9: 文件上传委托
 extension RelayViewController: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        print("v2.2 picker callback: \(urls.count) files")
         guard let url = urls.first else { return }
         uploadFile(url)
     }

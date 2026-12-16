@@ -31,9 +31,11 @@ class CompassView: UIView {
     }
     
     override func draw(_ rect: CGRect) {
-        let cx = rect.midX
-        let cy = rect.midY
-        let radius = min(rect.width, rect.height) / 2 - 14
+        // v2.9: 用 bounds 而非 rect——rect 是脏区域不是整个视图
+        let bounds = self.bounds
+        let cx = bounds.midX
+        let cy = bounds.midY
+        let radius = min(bounds.width, bounds.height) / 2 - 14
         
         // 背景圆
         let bgRect = CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2)

@@ -111,7 +111,7 @@ class CompassView: UIView {
             .font: UIFont.boldSystemFont(ofSize: 14),
             .foregroundColor: labelColor
         ]
-        let labelR = radius + 22
+        let labelR = radius + 14
         "N".draw(at: CGPoint(x: cx - 6, y: cy - labelR - 10), withAttributes: labelAttrs)
         "E".draw(at: CGPoint(x: cx + labelR - 4, y: cy - 7), withAttributes: labelAttrs)
         "S".draw(at: CGPoint(x: cx - 6, y: cy + labelR - 4), withAttributes: labelAttrs)
@@ -166,7 +166,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     let compassView = CompassView()
 
     // MARK: - 核心
-    static let relayVersion = "v2.13"
+    static let relayVersion = "v2.14"
     let locManager = CLLocationManager()
     var lastHeading: Double = -1.0
     var lastHeadingAcc: Double = -1.0
@@ -260,14 +260,16 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         // 指南针卡
         let compassCard = UIView()
         compassCard.backgroundColor = .secondarySystemBackground
+        compassCard.clipsToBounds = false
         compassCard.layer.cornerRadius = 18
         compassCard.addSubview(compassView)
         compassView.translatesAutoresizingMaskIntoConstraints = false
+        compassView.clipsToBounds = false
         NSLayoutConstraint.activate([
             compassView.centerXAnchor.constraint(equalTo: compassCard.centerXAnchor),
             compassView.centerYAnchor.constraint(equalTo: compassCard.centerYAnchor),
-            compassView.widthAnchor.constraint(equalToConstant: 180),
-            compassView.heightAnchor.constraint(equalToConstant: 180),
+            compassView.widthAnchor.constraint(equalToConstant: 150),
+            compassView.heightAnchor.constraint(equalToConstant: 150),
         ])
 
         // 本机 IP 卡
@@ -319,6 +321,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         root.axis = .vertical
         root.spacing = 16
         root.translatesAutoresizingMaskIntoConstraints = false
+        root.clipsToBounds = false
         view.addSubview(root)
 
         NSLayoutConstraint.activate([
@@ -336,7 +339,8 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             ipStack.leadingAnchor.constraint(equalTo: ipCardView.leadingAnchor, constant: 16),
             ipStack.trailingAnchor.constraint(equalTo: ipCardView.trailingAnchor, constant: -16),
             ipStack.bottomAnchor.constraint(lessThanOrEqualTo: ipCardView.bottomAnchor, constant: -16),
-            compassCard.heightAnchor.constraint(equalToConstant: 230),
+            compassCard.heightAnchor.constraint(equalToConstant: 210),
+            compassCard.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
         ])
     }
 

@@ -21,6 +21,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     static let relayVersion = "v1.7"  // 广播给车机显示
     let locManager = CLLocationManager()
     var lastHeading: Double = -1.0  // v1.7: 磁力计航向（trueHeading）
+    var lastHeadingAcc: Double = -1.0  // v1.7: 磁力计航向精度（度，<30 才可信）
     var listener: NWListener?
     var udpListener: NWListener?
     var connections: [NWConnection] = []
@@ -310,6 +311,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             "lon": loc.coordinate.longitude,
             "bearing": loc.course >= 0 ? loc.course : -1,  // v1.5: 静止时 course 无效发 -1，车机保留陀螺航向（防拽向正北）
             "heading": lastHeading,  // v1.7: 磁力计航向——校准车机陀螺漂移
+            "hacc": lastHeadingAcc,  // v1.7: 磁力计航向精度（度，<30 才可信，地库干扰大不校准）
             "accuracy": loc.horizontalAccuracy,
             "speed": lastCarSpeed,
             "ver": RelayViewController.relayVersion,  // v1.4: 车机端显示手机版本
@@ -337,6 +339,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
         if newHeading.trueHeading >= 0 {
             lastHeading = newHeading.trueHeading
+            lastHeadingAcc = newHeading.headingAccuracy  // v1.7: 精度（度）
         }
     }
     

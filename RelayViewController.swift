@@ -111,7 +111,7 @@ class CompassView: UIView {
             .font: UIFont.boldSystemFont(ofSize: 14),
             .foregroundColor: labelColor
         ]
-        let labelR = radius + 2
+        let labelR = radius + 22
         "N".draw(at: CGPoint(x: cx - 6, y: cy - labelR - 10), withAttributes: labelAttrs)
         "E".draw(at: CGPoint(x: cx + labelR - 4, y: cy - 7), withAttributes: labelAttrs)
         "S".draw(at: CGPoint(x: cx - 6, y: cy + labelR - 4), withAttributes: labelAttrs)
@@ -336,7 +336,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             ipStack.leadingAnchor.constraint(equalTo: ipCardView.leadingAnchor, constant: 16),
             ipStack.trailingAnchor.constraint(equalTo: ipCardView.trailingAnchor, constant: -16),
             ipStack.bottomAnchor.constraint(lessThanOrEqualTo: ipCardView.bottomAnchor, constant: -16),
-            compassCard.heightAnchor.constraint(equalToConstant: 220),
+            compassCard.heightAnchor.constraint(equalToConstant: 230),
         ])
     }
 

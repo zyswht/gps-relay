@@ -6,7 +6,18 @@ import MobileCoreServices
 // v2.8: 指南针视图——随磁力计航向旋转
 class CompassView: UIView {
     var heading: Double = 0 {
-        didSet { setNeedsDisplay() }
+        didSet { updateSmooth() }
+    }
+    private var smoothedHeading: Double = 0
+    
+    private func updateSmooth() {
+        // EMA 平滑 + 0/360 环绕处理——消除磁力计抖动
+        let diff = heading - smoothedHeading
+        let normDiff = atan2(sin(diff * .pi / 180), cos(diff * .pi / 180)) * 180 / .pi
+        smoothedHeading += normDiff * 0.15
+        if smoothedHeading < 0 { smoothedHeading += 360 }
+        if smoothedHeading >= 360 { smoothedHeading -= 360 }
+        setNeedsDisplay()
     }
     
     override init(frame: CGRect) {
@@ -62,7 +73,7 @@ class CompassView: UIView {
         
         // 指针——红色北半 + 白色南半
         let needleRad = radius - 10
-        let radians = -heading * .pi / 180
+        let radians = -smoothedHeading * .pi / 180
         var transform = CGAffineTransform(translationX: -cx, y: -cy)
         transform = transform.rotated(by: radians)
         transform = transform.translatedBy(x: cx, y: cy)

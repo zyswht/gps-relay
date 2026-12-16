@@ -135,7 +135,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     let compassView = CompassView()  // v2.8: 指南针
     
     // MARK: - 核心
-    static let relayVersion = "v2.10"  // 广播给车机显示
+    static let relayVersion = "v2.11"  // 广播给车机显示
     let locManager = CLLocationManager()
     var lastHeading: Double = -1.0  // v1.7: 磁力计航向（trueHeading）
     var lastHeadingAcc: Double = -1.0  // v1.7: 磁力计航向精度（度，<30 才可信）

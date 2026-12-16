@@ -143,8 +143,11 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         // v1.9: 文件上传——选文件发到车机 /sdcard/WirelessTransmission/
         let uploadBtn = UIButton(type: .system)
         uploadBtn.setTitle("上传文件到车机", for: .normal)
-        uploadBtn.titleLabel?.font = .boldSystemFont(ofSize: 16)
-        uploadBtn.tintColor = accent
+        uploadBtn.titleLabel?.font = .boldSystemFont(ofSize: 17)
+        uploadBtn.titleLabel?.textColor = .white
+        uploadBtn.backgroundColor = accent
+        uploadBtn.layer.cornerRadius = 12
+        uploadBtn.contentEdgeInsets = UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
         uploadBtn.addTarget(self, action: #selector(pickFile), for: .touchUpInside)
         
         uploadProgressLabel = UILabel()
@@ -402,7 +405,8 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
 
     // v1.9: 选文件上传到车机 /sdcard/WirelessTransmission/
     @objc func pickFile() {
-        let picker = UIDocumentPickerViewController(forExporting: [])
+        // v1.9: 打开手机文件选择器——选文件后上传到车机
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data])
         picker.delegate = self
         present(picker, animated: true)
     }

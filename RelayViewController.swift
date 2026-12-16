@@ -23,6 +23,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     var lastHeading: Double = -1.0  // v1.7: 磁力计航向（trueHeading）
     var lastHeadingAcc: Double = -1.0  // v1.7: 磁力计航向精度（度，<30 才可信）
     var uploadProgressLabel: UILabel!  // v1.9: 上传进度提示
+    var filePicker: UIDocumentPickerViewController?  // v2.0: 保持引用防释放
     var listener: NWListener?
     var udpListener: NWListener?
     var connections: [NWConnection] = []
@@ -405,10 +406,10 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
 
     // v1.9: 选文件上传到车机 /sdcard/WirelessTransmission/
     @objc func pickFile() {
-        // v1.9: 打开手机文件选择器——选文件后上传到车机
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data])
-        picker.delegate = self
-        present(picker, animated: true)
+        // v2.0: 打开手机文件选择器——选文件后上传到车机
+        filePicker = UIDocumentPickerViewController(forOpeningContentTypes: [.data])
+        filePicker?.delegate = self
+        present(filePicker!, animated: true)
     }
 }
 

@@ -3,117 +3,13 @@ import CoreLocation
 import Network
 import MobileCoreServices
 
-// MARK: - 速度仪表盘
-class SpeedGaugeView: UIView {
-    var speed: Double = 0.0 {
-        didSet { setNeedsDisplay() }
-    }
-    private let maxSpeed: Double = 180.0
-    private let arcSweep: Double = 240.0  // 240° 弧
-    private let startAngle: Double = 150.0  // 起始角（度）
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func draw(_ rect: CGRect) {
-        let cx = bounds.midX
-        let cy = bounds.midY
-        let radius = min(bounds.width, bounds.height) / 2 - 8
-        let trackColor = UIColor.systemBackground.withAlphaComponent(0.3)
-        let greenColor = UIColor.systemGreen
-        let redColor = UIColor.systemRed
-
-        // 背景轨道弧
-        let trackPath = UIBezierPath()
-        trackPath.addArc(withCenter: CGPoint(x: cx, y: cy), radius: radius,
-                         startAngle: deg2rad(startAngle), endAngle: deg2rad(startAngle + arcSweep), clockwise: false)
-        trackPath.lineWidth = 6
-        trackColor.setStroke()
-        trackPath.stroke()
-
-        // 进度弧
-        let speedRatio = min(speed / maxSpeed, 1.0)
-        if speedRatio > 0 {
-            let progressPath = UIBezierPath()
-            progressPath.addArc(withCenter: CGPoint(x: cx, y: cy), radius: radius,
-                               startAngle: deg2rad(startAngle), endAngle: deg2rad(startAngle + arcSweep * CGFloat(speedRatio)), clockwise: false)
-            progressPath.lineWidth = 6
-            progressPath.lineCapStyle = .round
-            // 高速红色，低速绿色
-            if speed > 120 {
-                redColor.setStroke()
-            } else {
-                greenColor.setStroke()
-            }
-            progressPath.stroke()
-        }
-
-        // 刻度线
-        let tickCount = 10
-        for i in 0...tickCount {
-            let tickRatio = Double(i) / Double(tickCount)
-            let tickAngle = startAngle + arcSweep * tickRatio
-            let isMajor = (i % 2 == 0)
-            let tickLen: CGFloat = isMajor ? 10 : 5
-            let innerR = radius - 12
-            let outerR = radius - 12 + tickLen
-            let p1 = CGPoint(x: cx + cos(deg2rad(tickAngle)) * innerR, y: cy + sin(deg2rad(tickAngle)) * innerR)
-            let p2 = CGPoint(x: cx + cos(deg2rad(tickAngle)) * outerR, y: cy + sin(deg2rad(tickAngle)) * outerR)
-            let tickPath = UIBezierPath()
-            tickPath.move(to: p1)
-            tickPath.addLine(to: p2)
-            tickPath.lineWidth = isMajor ? 1.5 : 0.8
-            UIColor.separator.setStroke()
-            tickPath.stroke()
-
-            // 主刻度数字
-            if isMajor {
-                let labelR = radius - 28
-                let lp = CGPoint(x: cx + cos(deg2rad(tickAngle)) * labelR, y: cy + sin(deg2rad(tickAngle)) * labelR)
-                let val = Int(maxSpeed * tickRatio)
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 9, weight: .medium),
-                    .foregroundColor: UIColor.secondaryLabel
-                ]
-                let s = "\(val)" as NSAttributedString
-                s.draw(at: CGPoint(x: lp.x - 6, y: lp.y - 6), withAttributes: attrs)
-            }
-        }
-
-        // 中心速度数字
-        let speedText = String(format: "%.0f", speed)
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.monospacedDigitSystemFont(ofSize: 42, weight: .bold),
-            .foregroundColor: UIColor.label
-        ]
-        let s = speedText as NSAttributedString
-        let textSize = s.size()
-        s.draw(at: CGPoint(x: cx - textSize.width / 2, y: cy - textSize.height / 2 - 6), withAttributes: attrs)
-
-        // km/h 单位
-        let unitAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: UIColor.secondaryLabel
-        ]
-        let unitS = "km/h" as NSAttributedString
-        let unitSize = unitS.size()
-        unitS.draw(at: CGPoint(x: cx - unitSize.width / 2, y: cy + 16), withAttributes: unitAttrs)
-    }
-
-    private func deg2rad(_ deg: Double) -> CGFloat {
-        return CGFloat(deg * .pi / 180.0)
-    }
-}
-
 class RelayViewController: UIViewController, CLLocationManagerDelegate {
 
     // MARK: - UI
     let titleLabel = UILabel()
     let statusPill = UILabel()
-    let speedGauge = SpeedGaugeView()
+    let speedLabel = UILabel()
+    let speedUnitLabel = UILabel()
     let latLonLabel = UILabel()
     let accLabel = UILabel()
     let brgLabel = UILabel()
@@ -185,14 +81,19 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         head.axis = .horizontal
         head.spacing = 12
 
-        // 速度仪表盘
+        // 速度大卡
         cardView.backgroundColor = .secondarySystemBackground
         cardView.layer.cornerRadius = 18
 
-        speedGauge.frame = CGRect(x: 0, y: 0, width: 220, height: 180)
-        speedGauge.autoresizingMask = []
-        speedGauge.translatesAutoresizingMaskIntoConstraints = false
-        cardView.addSubview(speedGauge)
+        speedLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 64, weight: .bold)
+        speedLabel.textColor = .systemGreen
+        speedLabel.textAlignment = .center
+        speedLabel.text = "0"
+
+        speedUnitLabel.text = "km/h · 车机 CAN 车速"
+        speedUnitLabel.font = .systemFont(ofSize: 12)
+        speedUnitLabel.textColor = .secondaryLabel
+        speedUnitLabel.textAlignment = .center
 
         latLonLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 16, weight: .medium)
         accLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 16, weight: .medium)
@@ -203,7 +104,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             $0.numberOfLines = 1
         }
 
-        let dataStack = UIStackView(arrangedSubviews: [UIView(), latLonLabel, accLabel, brgLabel])
+        let dataStack = UIStackView(arrangedSubviews: [speedLabel, speedUnitLabel, UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 8)), latLonLabel, accLabel, brgLabel])
         dataStack.axis = .vertical
         dataStack.spacing = 10
         dataStack.translatesAutoresizingMaskIntoConstraints = false
@@ -266,10 +167,8 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             root.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
             statusPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
             statusPill.heightAnchor.constraint(equalToConstant: 26),
-            cardView.heightAnchor.constraint(greaterThanOrEqualToConstant: 320),
-            speedGauge.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 10),\n            speedGauge.widthAnchor.constraint(equalToConstant: 220),\n            speedGauge.heightAnchor.constraint(equalToConstant: 180),
-            speedGauge.centerXAnchor.constraint(equalTo: cardView.centerXAnchor),
-            dataStack.topAnchor.constraint(equalTo: speedGauge.bottomAnchor, constant: 8),
+            cardView.heightAnchor.constraint(greaterThanOrEqualToConstant: 250),
+            dataStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 26),
             dataStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
             dataStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
             dataStack.bottomAnchor.constraint(lessThanOrEqualTo: cardView.bottomAnchor, constant: -20),
@@ -476,7 +375,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     // MARK: - UI 刷新
     func refreshUI() {
         let loc = locManager.location
-        speedGauge.speed = lastCarSpeed
+        speedLabel.text = String(format: "%.0f", lastCarSpeed)
         if let l = loc, l.coordinate.latitude != 0 {
             latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
             accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
@@ -533,8 +432,7 @@ extension RelayViewController: UIDocumentPickerDelegate {
         let fileName = url.lastPathComponent
         let fileSize = data.count
         uploadProgressLabel.text = "上传中：\(fileName) (\(fileSize) 字节)…"
-        // v76: 批量发送——每批 4MB（16 块合成一次 send），串行回调开销降 16 倍
-        let chunkSize = 4 * 1024 * 1024  // v76: 4MB per send
+        let chunkSize = 256 * 1024
         let base64 = data.base64EncodedString()
         let totalChunks = (base64.count + chunkSize - 1) / chunkSize
         let header = "FILE:\(fileName):\(fileSize):\(base64.count)\n"
@@ -554,7 +452,7 @@ extension RelayViewController: UIDocumentPickerDelegate {
         let end = min(start + chunkSize, base64.count)
         let chunk = String(base64[base64.index(base64.startIndex, offsetBy: start)..<base64.index(base64.startIndex, offsetBy: end)])
         conn.send(content: chunk.data(using: .utf8)!, completion: .contentProcessed { _ in
-            uploadProgressLabel.text = "上传中：\(currentChunk + 1)/\(totalChunks) 批…"
+            self.uploadProgressLabel.text = "上传中：\(currentChunk + 1)/\(totalChunks) 片…"
             self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks, currentChunk: currentChunk + 1, conn: conn)
         })
     }

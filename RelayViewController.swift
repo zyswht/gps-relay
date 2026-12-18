@@ -525,14 +525,14 @@ extension RelayViewController: UIDocumentPickerDelegate {
 
     func sendChunks(base64: String, chunkSize: Int, totalChunks: Int, currentChunk: Int, conn: NWConnection) {
         guard currentChunk < totalChunks else {
-            self.uploadProgressLabel.text = "✓ 上传完成 → 车机 /sdcard/WirelessTransmission/"
+            uploadProgressLabel.text = "✓ 上传完成 → 车机 /sdcard/WirelessTransmission/"
             return
         }
         let start = currentChunk * chunkSize
         let end = min(start + chunkSize, base64.count)
         let chunk = String(base64[base64.index(base64.startIndex, offsetBy: start)..<base64.index(base64.startIndex, offsetBy: end)])
         conn.send(content: chunk.data(using: .utf8)!, completion: .contentProcessed { _ in
-            uploadProgressLabel.text = "上传中：\(currentChunk + 1)/\(totalChunks) 批…"
+            self.uploadProgressLabel.text = "上传中：\(currentChunk + 1)/\(totalChunks) 批…"
             self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks, currentChunk: currentChunk + 1, conn: conn)
         })
     }

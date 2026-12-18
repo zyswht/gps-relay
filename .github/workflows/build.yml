@@ -87,7 +87,14 @@ jobs:
           swift generate_icon.swift
 
           # v79: 强制清缓存——增量编译不拿新源码
-          rm -rf build
+          rm -rf build ~/Library/Developer/Xcode/DerivedData
+          xcodebuild \
+            -project GPSRelay.xcodeproj \
+            -scheme GPSRelay \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            clean 2>&1
           xcodebuild \
             -project GPSRelay.xcodeproj \
             -scheme GPSRelay \

@@ -19,7 +19,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     let ipCardView = UIView()
 
     // MARK: - 核心
-    static let relayVersion = "v2.16"
+    static let relayVersion = "v2.15"
     let locManager = CLLocationManager()
     var lastHeading: Double = -1.0
     var lastHeadingAcc: Double = -1.0
@@ -432,28 +432,29 @@ extension RelayViewController: UIDocumentPickerDelegate {
         let fileName = url.lastPathComponent
         let fileSize = data.count
         uploadProgressLabel.text = "上传中：\(fileName) (\(fileSize) 字节)…"
-        let chunkSize = 256 * 1024
+        // v76: 批量发送——每批 4MB（16 块合成一次 send），串行回调开销降 16 倍
+        let batchSize = 4 * 1024 * 1024
         let base64 = data.base64EncodedString()
-        let totalChunks = (base64.count + chunkSize - 1) / chunkSize
+        let totalBatches = (base64.count + batchSize - 1) / batchSize
         let header = "FILE:\(fileName):\(fileSize):\(base64.count)\n"
         let headerData = header.data(using: .utf8)!
         let conn = connections.first!
         conn.send(content: headerData, completion: .contentProcessed { _ in
-            self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks, currentChunk: 0, conn: conn)
+            self.sendBatches(base64: base64, batchSize: batchSize, totalBatches: totalBatches, currentBatch: 0, conn: conn)
         })
     }
 
-    func sendChunks(base64: String, chunkSize: Int, totalChunks: Int, currentChunk: Int, conn: NWConnection) {
-        guard currentChunk < totalChunks else {
+    func sendBatches(base64: String, batchSize: Int, totalBatches: Int, currentBatch: Int, conn: NWConnection) {
+        guard currentBatch < totalBatches else {
             uploadProgressLabel.text = "✓ 上传完成 → 车机 /sdcard/WirelessTransmission/"
             return
         }
-        let start = currentChunk * chunkSize
-        let end = min(start + chunkSize, base64.count)
+        let start = currentBatch * batchSize
+        let end = min(start + batchSize, base64.count)
         let chunk = String(base64[base64.index(base64.startIndex, offsetBy: start)..<base64.index(base64.startIndex, offsetBy: end)])
         conn.send(content: chunk.data(using: .utf8)!, completion: .contentProcessed { _ in
-            self.uploadProgressLabel.text = "上传中：\(currentChunk + 1)/\(totalChunks) 片…"
-            self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks, currentChunk: currentChunk + 1, conn: conn)
+            uploadProgressLabel.text = "上传中：\(currentBatch + 1)/\(totalBatches) 批…"
+            self.sendBatches(base64: base64, batchSize: batchSize, totalBatches: totalBatches, currentBatch: currentBatch + 1, conn: conn)
         })
     }
 }

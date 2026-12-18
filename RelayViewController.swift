@@ -141,7 +141,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     let cardView = UIView()
     let ipCardView = UIView()
 
-    static let relayVersion = "v2.19"
+    static let relayVersion = "v2.18"
     let locManager = CLLocationManager()
     var lastHeading: Double = -1.0
     var lastHeadingAcc: Double = -1.0

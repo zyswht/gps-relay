@@ -614,7 +614,7 @@ final class DashboardCardView: UIView {
         let c = max(0.001, size.width / 957.0)
         return CardLayout(c: c,
                           radius: size.width * 0.42,
-                          center: CGPoint(x: size.midX, y: size.height * 0.401),
+                          center: CGPoint(x: size.width / 2, y: size.height * 0.401),
                           headerY: size.height * 0.060,
                           dividerY: size.height * 0.657,
                           titleY: size.height * 0.724,
@@ -891,7 +891,7 @@ final class DashboardCardView: UIView {
         let c = layout.c
         let spacing = 89.0 * c
         let y = layout.pagerY
-        let firstCenter = CGPoint(x: size.midX - spacing, y: y)
+        let firstCenter = CGPoint(x: size.width / 2 - spacing, y: y)
         let pillW = 47.0 * c
         let pillH = 15.0 * c
         context.saveGState()
@@ -903,7 +903,7 @@ final class DashboardCardView: UIView {
         context.setFillColor(palette.dotOff.cgColor)
         let r = 7.25 * c
         for offset in [CGFloat(0.0), spacing] {
-            let dotCenter = CGPoint(x: size.midX + offset, y: y)
+            let dotCenter = CGPoint(x: size.width / 2 + offset, y: y)
             context.fillEllipse(in: CGRect(x: dotCenter.x - r, y: dotCenter.y - r, width: r * 2.0, height: r * 2.0))
         }
         context.restoreGState()

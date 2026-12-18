@@ -433,28 +433,28 @@ extension RelayViewController: UIDocumentPickerDelegate {
         let fileSize = data.count
         uploadProgressLabel.text = "上传中：\(fileName) (\(fileSize) 字节)…"
         // v76: 批量发送——每批 4MB（16 块合成一次 send），串行回调开销降 16 倍
-        let batchSize = 4 * 1024 * 1024
+        let chunkSize = 4 * 1024 * 1024  // v76: 4MB per send
         let base64 = data.base64EncodedString()
-        let totalBatches = (base64.count + batchSize - 1) / batchSize
+        let totalChunks = (base64.count + chunkSize - 1) / chunkSize
         let header = "FILE:\(fileName):\(fileSize):\(base64.count)\n"
         let headerData = header.data(using: .utf8)!
         let conn = connections.first!
         conn.send(content: headerData, completion: .contentProcessed { _ in
-            self.sendBatches(base64: base64, batchSize: batchSize, totalBatches: totalBatches, currentBatch: 0, conn: conn)
+            self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks, currentChunk: 0, conn: conn)
         })
     }
 
-    func sendBatches(base64: String, batchSize: Int, totalBatches: Int, currentBatch: Int, conn: NWConnection) {
-        guard currentBatch < totalBatches else {
+    func sendChunks(base64: String, chunkSize: Int, totalChunks: Int, currentChunk: Int, conn: NWConnection) {
+        guard currentChunk < totalChunks else {
             uploadProgressLabel.text = "✓ 上传完成 → 车机 /sdcard/WirelessTransmission/"
             return
         }
-        let start = currentBatch * batchSize
-        let end = min(start + batchSize, base64.count)
+        let start = currentChunk * chunkSize
+        let end = min(start + chunkSize, base64.count)
         let chunk = String(base64[base64.index(base64.startIndex, offsetBy: start)..<base64.index(base64.startIndex, offsetBy: end)])
         conn.send(content: chunk.data(using: .utf8)!, completion: .contentProcessed { _ in
             uploadProgressLabel.text = "上传中：\(currentBatch + 1)/\(totalBatches) 批…"
-            self.sendBatches(base64: base64, batchSize: batchSize, totalBatches: totalBatches, currentBatch: currentBatch + 1, conn: conn)
+            self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks, currentChunk: currentChunk + 1, conn: conn)
         })
     }
 }

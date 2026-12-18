@@ -72,7 +72,7 @@ class SpeedGaugeView: UIView {
                     .font: UIFont.systemFont(ofSize: 9, weight: .medium),
                     .foregroundColor: UIColor.secondaryLabel
                 ]
-                let s = NSAttributedString(string: "\(val)")
+                let s = "\(val)" as NSString
                 s.draw(at: CGPoint(x: lp.x - 6, y: lp.y - 6), withAttributes: attrs)
             }
         }
@@ -82,7 +82,7 @@ class SpeedGaugeView: UIView {
             .font: UIFont.monospacedDigitSystemFont(ofSize: 42, weight: .bold),
             .foregroundColor: UIColor.label
         ]
-        let s = NSAttributedString(string: speedText)
+        let s = speedText as NSString
         let textSize = s.size()
         s.draw(at: CGPoint(x: cx - textSize.width / 2, y: cy - textSize.height / 2 - 6), withAttributes: attrs)
 
@@ -90,7 +90,7 @@ class SpeedGaugeView: UIView {
             .font: UIFont.systemFont(ofSize: 13, weight: .medium),
             .foregroundColor: UIColor.secondaryLabel
         ]
-        let unitS = NSAttributedString(string: "km/h")
+        let unitS = "km/h" as NSString
         let unitSize = unitS.size()
         unitS.draw(at: CGPoint(x: cx - unitSize.width / 2, y: cy + 16), withAttributes: unitAttrs)
     }

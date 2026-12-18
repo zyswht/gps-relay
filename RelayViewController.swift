@@ -13,86 +13,114 @@ class SpeedGaugeView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .clear
+        backgroundColor = UIColor(white: 0.08, alpha: 1.0)
+        layer.cornerRadius = 12
+        clipsToBounds = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ rect: CGRect) {
         let cx = bounds.midX
-        let cy = bounds.midY
-        let radius = min(bounds.width, bounds.height) / 2 - 8
-        let trackColor = UIColor.systemBackground.withAlphaComponent(0.3)
-        let greenColor = UIColor.systemGreen
-        let redColor = UIColor.systemRed
+        let cy = bounds.midY + 10
+        let radius = min(bounds.width, bounds.height) / 2 - 20
 
+        // 背景轨道弧（深灰）
         let trackPath = UIBezierPath()
         trackPath.addArc(withCenter: CGPoint(x: cx, y: cy), radius: radius,
                          startAngle: deg2rad(startAngle), endAngle: deg2rad(startAngle + arcSweep), clockwise: false)
-        trackPath.lineWidth = 6
-        trackColor.setStroke()
+        trackPath.lineWidth = 8
+        UIColor(white: 0.15, alpha: 1.0).setStroke()
         trackPath.stroke()
 
+        // 进度弧（发光绿/红）
         let speedRatio = min(speed / maxSpeed, 1.0)
         if speedRatio > 0 {
+            // 外辉光
+            let glowPath = UIBezierPath()
+            glowPath.addArc(withCenter: CGPoint(x: cx, y: cy), radius: radius,
+                            startAngle: deg2rad(startAngle), endAngle: deg2rad(startAngle + arcSweep * CGFloat(speedRatio)), clockwise: false)
+            glowPath.lineWidth = 14
+            glowPath.lineCapStyle = .round
+            let glowColor: UIColor = speed > 120 ? UIColor(red: 1.0, green: 0.2, blue: 0.2, alpha: 0.25) : UIColor(red: 0.0, green: 1.0, blue: 0.5, alpha: 0.25)
+            glowColor.setStroke()
+            glowPath.stroke()
+
+            // 主进度弧
             let progressPath = UIBezierPath()
             progressPath.addArc(withCenter: CGPoint(x: cx, y: cy), radius: radius,
                                startAngle: deg2rad(startAngle), endAngle: deg2rad(startAngle + arcSweep * CGFloat(speedRatio)), clockwise: false)
-            progressPath.lineWidth = 6
+            progressPath.lineWidth = 8
             progressPath.lineCapStyle = .round
-            if speed > 120 {
-                redColor.setStroke()
-            } else {
-                greenColor.setStroke()
-            }
+            let arcColor: UIColor = speed > 120 ? UIColor(red: 1.0, green: 0.3, blue: 0.3, alpha: 1.0) : UIColor(red: 0.0, green: 1.0, blue: 0.5, alpha: 1.0)
+            arcColor.setStroke()
             progressPath.stroke()
         }
 
-        let tickCount = 10
-        for i in 0...tickCount {
-            let tickRatio = Double(i) / Double(tickCount)
+        // 刻度线——每 20km/h 一格主刻度，每 10 一格次刻度
+        let majorTicks = 9  // 0,20,40,...,160,180 -> 9 major intervals
+        for i in 0...majorTicks {
+            let tickRatio = Double(i) / Double(majorTicks)
             let tickAngle = startAngle + arcSweep * tickRatio
-            let isMajor = (i % 2 == 0)
-            let tickLen: CGFloat = isMajor ? 10 : 5
-            let innerR = radius - 12
-            let outerR = radius - 12 + tickLen
+            let innerR = radius - 14
+            let outerR = radius - 14 + 12
             let p1 = CGPoint(x: cx + cos(deg2rad(tickAngle)) * innerR, y: cy + sin(deg2rad(tickAngle)) * innerR)
             let p2 = CGPoint(x: cx + cos(deg2rad(tickAngle)) * outerR, y: cy + sin(deg2rad(tickAngle)) * outerR)
             let tickPath = UIBezierPath()
             tickPath.move(to: p1)
             tickPath.addLine(to: p2)
-            tickPath.lineWidth = isMajor ? 1.5 : 0.8
-            UIColor.separator.setStroke()
+            tickPath.lineWidth = 2.0
+            UIColor(white: 0.6, alpha: 1.0).setStroke()
             tickPath.stroke()
 
-            if isMajor {
-                let labelR = radius - 28
-                let lp = CGPoint(x: cx + cos(deg2rad(tickAngle)) * labelR, y: cy + sin(deg2rad(tickAngle)) * labelR)
-                let val = Int(maxSpeed * tickRatio)
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 9, weight: .medium),
-                    .foregroundColor: UIColor.secondaryLabel
-                ]
-                let s = "\(val)" as NSString
-                s.draw(at: CGPoint(x: lp.x - 6, y: lp.y - 6), withAttributes: attrs)
-            }
+            // 刻度数字
+            let labelR = radius - 30
+            let lp = CGPoint(x: cx + cos(deg2rad(tickAngle)) * labelR, y: cy + sin(deg2rad(tickAngle)) * labelR)
+            let val = Int(maxSpeed * tickRatio)
+            let labelAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 10, weight: .medium),
+                .foregroundColor: UIColor(white: 0.5, alpha: 1.0)
+            ]
+            let labelStr = "\(val)" as NSString
+            let labelSize = labelStr.size()
+            labelStr.draw(at: CGPoint(x: lp.x - labelSize.width / 2, y: lp.y - labelSize.height / 2), withAttributes: labelAttrs)
         }
 
-        let speedText = String(format: "%.0f", speed)
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.monospacedDigitSystemFont(ofSize: 42, weight: .bold),
-            .foregroundColor: UIColor.label
-        ]
-        let s = speedText as NSString
-        let textSize = s.size()
-        s.draw(at: CGPoint(x: cx - textSize.width / 2, y: cy - textSize.height / 2 - 6), withAttributes: attrs)
+        // 次刻度（每 10km/h）
+        let minorTicks = 18
+        for i in 0...minorTicks {
+            if i % 2 == 0 { continue }  // 跳过主刻度位置
+            let tickRatio = Double(i) / Double(minorTicks)
+            let tickAngle = startAngle + arcSweep * tickRatio
+            let innerR = radius - 14
+            let outerR = radius - 14 + 6
+            let p1 = CGPoint(x: cx + cos(deg2rad(tickAngle)) * innerR, y: cy + sin(deg2rad(tickAngle)) * innerR)
+            let p2 = CGPoint(x: cx + cos(deg2rad(tickAngle)) * outerR, y: cy + sin(deg2rad(tickAngle)) * outerR)
+            let tickPath = UIBezierPath()
+            tickPath.move(to: p1)
+            tickPath.addLine(to: p2)
+            tickPath.lineWidth = 1.0
+            UIColor(white: 0.3, alpha: 1.0).setStroke()
+            tickPath.stroke()
+        }
 
-        let unitAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: UIColor.secondaryLabel
+        // 中心速度数字
+        let speedText = String(format: "%.0f", speed)
+        let numAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 48, weight: .bold),
+            .foregroundColor: UIColor.white
         ]
-        let unitS = "km/h" as NSString
-        let unitSize = unitS.size()
-        unitS.draw(at: CGPoint(x: cx - unitSize.width / 2, y: cy + 16), withAttributes: unitAttrs)
+        let numStr = speedText as NSString
+        let numSize = numStr.size()
+        numStr.draw(at: CGPoint(x: cx - numSize.width / 2, y: cy - numSize.height / 2 - 4), withAttributes: numAttrs)
+
+        // km/h 单位
+        let unitAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 14, weight: .medium),
+            .foregroundColor: UIColor(white: 0.5, alpha: 1.0)
+        ]
+        let unitStr = "km/h" as NSString
+        let unitSize = unitStr.size()
+        unitStr.draw(at: CGPoint(x: cx - unitSize.width / 2, y: cy + 22), withAttributes: unitAttrs)
     }
 
     private func deg2rad(_ deg: Double) -> CGFloat {
@@ -174,7 +202,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         head.axis = .horizontal
         head.spacing = 12
 
-        cardView.backgroundColor = .secondarySystemBackground
+        cardView.backgroundColor = UIColor(white: 0.08, alpha: 1.0)
         cardView.layer.cornerRadius = 18
 
         speedGauge.translatesAutoresizingMaskIntoConstraints = false
@@ -195,7 +223,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         dataStack.translatesAutoresizingMaskIntoConstraints = false
         cardView.addSubview(dataStack)
 
-        ipCardView.backgroundColor = .secondarySystemBackground
+        ipCardView.backgroundColor = UIColor(white: 0.08, alpha: 1.0)
         ipCardView.layer.cornerRadius = 14
         let ipTitle = UILabel()
         ipTitle.text = "本机 IP（车机连这个）"

@@ -525,7 +525,7 @@ extension RelayViewController: UIDocumentPickerDelegate {
 
     func sendChunks(base64: String, chunkSize: Int, totalChunks: Int, currentChunk: Int, conn: NWConnection) {
         guard currentChunk < totalChunks else {
-            uploadProgressLabel.text = "✓ 上传完成 → 车机 /sdcard/WirelessTransmission/"
+            self.uploadProgressLabel.text = "✓ 上传完成 → 车机 /sdcard/WirelessTransmission/"
             return
         }
         let start = currentChunk * chunkSize

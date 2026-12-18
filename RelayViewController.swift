@@ -432,8 +432,7 @@ extension RelayViewController: UIDocumentPickerDelegate {
         let fileName = url.lastPathComponent
         let fileSize = data.count
         uploadProgressLabel.text = "上传中：\(fileName) (\(fileSize) 字节)…"
-        // v76: 批量发送——每批 4MB（16 块合成一次 send），串行回调开销降 16 倍
-        let chunkSize = 4 * 1024 * 1024  // v76: 4MB per send
+        let chunkSize = 256 * 1024
         let base64 = data.base64EncodedString()
         let totalChunks = (base64.count + chunkSize - 1) / chunkSize
         let header = "FILE:\(fileName):\(fileSize):\(base64.count)\n"
@@ -453,7 +452,7 @@ extension RelayViewController: UIDocumentPickerDelegate {
         let end = min(start + chunkSize, base64.count)
         let chunk = String(base64[base64.index(base64.startIndex, offsetBy: start)..<base64.index(base64.startIndex, offsetBy: end)])
         conn.send(content: chunk.data(using: .utf8)!, completion: .contentProcessed { _ in
-            uploadProgressLabel.text = "上传中：\(currentChunk + 1)/\(totalChunks) 批…"
+            self.uploadProgressLabel.text = "上传中：\(currentChunk + 1)/\(totalChunks) 片…"
             self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks, currentChunk: currentChunk + 1, conn: conn)
         })
     }

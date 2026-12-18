@@ -86,6 +86,8 @@ jobs:
           # v1.1: 生成 AppIcon（纯代码：深底绿定位箭头，避免设计资源）
           swift generate_icon.swift
 
+          # v79: 强制清缓存——增量编译不拿新源码
+          rm -rf build
           xcodebuild \
             -project GPSRelay.xcodeproj \
             -scheme GPSRelay \

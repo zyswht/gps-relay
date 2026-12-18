@@ -3,152 +3,6 @@ import CoreLocation
 import Network
 import MobileCoreServices
 
-// v2.12: 指南针——仿苹果原生指南针：指针固定指北，表盘随航向旋转
-class CompassView: UIView {
-    var heading: Double = 0 {
-        didSet { updateSmooth() }
-    }
-    private var smoothedHeading: Double = 0
-
-    private func updateSmooth() {
-        let diff = heading - smoothedHeading
-        let normDiff = atan2(sin(diff * .pi / 180), cos(diff * .pi / 180)) * 180 / .pi
-        smoothedHeading += normDiff * 0.15
-        if smoothedHeading < 0 { smoothedHeading += 360 }
-        if smoothedHeading >= 360 { smoothedHeading -= 360 }
-        setNeedsDisplay()
-    }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        setNeedsDisplay()
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        backgroundColor = .clear
-        setNeedsDisplay()
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        setNeedsDisplay()
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        setNeedsDisplay()
-    }
-
-    override func draw(_ rect: CGRect) {
-        let bounds = self.bounds
-        let cx = bounds.midX
-        let cy = bounds.midY
-        let radius = min(bounds.width, bounds.height) / 2 - 18
-
-        // 适配深浅色
-        let isDark = traitCollection.userInterfaceStyle == .dark
-        let dialColor = isDark ? UIColor(white: 0.10, alpha: 1.0) : UIColor(white: 0.95, alpha: 1.0)
-        let ringColor = isDark ? UIColor(white: 0.28, alpha: 1.0) : UIColor(white: 0.75, alpha: 1.0)
-        let tickColor = isDark ? UIColor(white: 0.40, alpha: 1.0) : UIColor(white: 0.55, alpha: 1.0)
-        let labelColor = isDark ? UIColor.white : UIColor.black
-        let numColor = isDark ? UIColor(white: 0.55, alpha: 1.0) : UIColor(white: 0.40, alpha: 1.0)
-
-        // 背景圆
-        let bgRect = CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2)
-        let bgPath = UIBezierPath(ovalIn: bgRect)
-        dialColor.setFill()
-        bgPath.fill()
-        ringColor.setStroke()
-        bgPath.lineWidth = 2
-        bgPath.stroke()
-
-        // 表盘旋转——苹果指南针是表盘转、指针固定指北
-        let headingRad = smoothedHeading * .pi / 180
-
-        // 保存图形状态，旋转表盘
-        let ctx = UIGraphicsGetCurrentContext()
-        ctx?.saveGState()
-        ctx?.translateBy(x: cx, y: cy)
-        ctx?.rotate(by: headingRad)
-        ctx?.translateBy(x: -cx, y: -cy)
-
-        // 刻度线（每 30°，每 10° 短刻度）
-        for i in 0..<36 {
-            let angle = (Double(i) * 10.0 - 90.0) * .pi / 180
-            let isMajor = (i % 3 == 0)  // 每 30° 主刻度
-            let innerR = radius - (isMajor ? 14 : 8)
-            let x1 = cx + cos(angle) * (radius - 4)
-            let y1 = cy + sin(angle) * (radius - 4)
-            let x2 = cx + cos(angle) * innerR
-            let y2 = cy + sin(angle) * innerR
-            let tickPath = UIBezierPath()
-            tickPath.move(to: CGPoint(x: x1, y: y1))
-            tickPath.addLine(to: CGPoint(x: x2, y: y2))
-            tickColor.setStroke()
-            tickPath.lineWidth = isMajor ? 2 : 1
-            tickPath.stroke()
-        }
-
-        // 度数标签（每 30°：0, 30, 60, ... 330）
-        let numAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 10, weight: .medium),
-            .foregroundColor: numColor
-        ]
-        for i in 0..<12 {
-            let deg = Double(i) * 30.0
-            let angle = (deg - 90.0) * .pi / 180
-            let numR = radius - 26
-            let x = cx + cos(angle) * numR - 8
-            let y = cy + sin(angle) * numR + 4
-            let degStr = deg == 0 ? "N" : String(format: "%.0f", deg)
-            degStr.draw(at: CGPoint(x: x, y: y), withAttributes: numAttrs)
-        }
-
-        // N/E/S/W 标签（在表盘外侧）
-        let labelAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.boldSystemFont(ofSize: 14),
-            .foregroundColor: labelColor
-        ]
-        let labelR = radius + 14
-        "N".draw(at: CGPoint(x: cx - 6, y: cy - labelR - 10), withAttributes: labelAttrs)
-        "E".draw(at: CGPoint(x: cx + labelR - 4, y: cy - 7), withAttributes: labelAttrs)
-        "S".draw(at: CGPoint(x: cx - 6, y: cy + labelR - 4), withAttributes: labelAttrs)
-        "W".draw(at: CGPoint(x: cx - labelR - 4, y: cy - 7), withAttributes: labelAttrs)
-
-        ctx?.restoreGState()
-
-        // ===== 指针——固定指北（红色三角朝上）=====
-        let needleRad = radius - 16
-        // 北半（红）——固定朝上
-        let northPath = UIBezierPath()
-        northPath.move(to: CGPoint(x: cx, y: cy - needleRad))
-        northPath.addLine(to: CGPoint(x: cx - 7, y: cy))
-        northPath.addLine(to: CGPoint(x: cx + 7, y: cy))
-        northPath.close()
-        UIColor(red: 0.90, green: 0.20, blue: 0.20, alpha: 1.0).setFill()
-        northPath.fill()
-
-        // 南半（灰）——固定朝下
-        let southPath = UIBezierPath()
-        southPath.move(to: CGPoint(x: cx, y: cy + needleRad))
-        southPath.addLine(to: CGPoint(x: cx - 7, y: cy))
-        southPath.addLine(to: CGPoint(x: cx + 7, y: cy))
-        southPath.close()
-        UIColor(white: 0.65, alpha: 1.0).setFill()
-        southPath.fill()
-
-        // 中心点
-        let centerPath = UIBezierPath(ovalIn: CGRect(x: cx - 4, y: cy - 4, width: 8, height: 8))
-        UIColor(white: 0.9, alpha: 1.0).setFill()
-        centerPath.fill()
-        UIColor(white: 0.3, alpha: 1.0).setStroke()
-        centerPath.lineWidth = 1
-        centerPath.stroke()
-    }
-}
-
 class RelayViewController: UIViewController, CLLocationManagerDelegate {
 
     // MARK: - UI
@@ -163,10 +17,9 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     let hintLabel = UILabel()
     let cardView = UIView()
     let ipCardView = UIView()
-    let compassView = CompassView()
 
     // MARK: - 核心
-    static let relayVersion = "v2.14"
+    static let relayVersion = "v2.15"
     let locManager = CLLocationManager()
     var lastHeading: Double = -1.0
     var lastHeadingAcc: Double = -1.0
@@ -199,7 +52,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         startServer()
         startDiscoveryListener()
 
-        Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.broadcastPosition()
             self?.refreshUI()
         }
@@ -257,21 +110,6 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         dataStack.translatesAutoresizingMaskIntoConstraints = false
         cardView.addSubview(dataStack)
 
-        // 指南针卡
-        let compassCard = UIView()
-        compassCard.backgroundColor = .secondarySystemBackground
-        compassCard.clipsToBounds = false
-        compassCard.layer.cornerRadius = 18
-        compassCard.addSubview(compassView)
-        compassView.translatesAutoresizingMaskIntoConstraints = false
-        compassView.clipsToBounds = false
-        NSLayoutConstraint.activate([
-            compassView.centerXAnchor.constraint(equalTo: compassCard.centerXAnchor),
-            compassView.centerYAnchor.constraint(equalTo: compassCard.centerYAnchor),
-            compassView.widthAnchor.constraint(equalToConstant: 150),
-            compassView.heightAnchor.constraint(equalToConstant: 150),
-        ])
-
         // 本机 IP 卡
         ipCardView.backgroundColor = .secondarySystemBackground
         ipCardView.layer.cornerRadius = 14
@@ -317,11 +155,10 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         uploadStack.axis = .vertical
         uploadStack.spacing = 8
 
-        let root = UIStackView(arrangedSubviews: [head, cardView, compassCard, ipCardView, hintLabel, uploadStack])
+        let root = UIStackView(arrangedSubviews: [head, cardView, ipCardView, hintLabel, uploadStack])
         root.axis = .vertical
         root.spacing = 16
         root.translatesAutoresizingMaskIntoConstraints = false
-        root.clipsToBounds = false
         view.addSubview(root)
 
         NSLayoutConstraint.activate([
@@ -339,8 +176,6 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             ipStack.leadingAnchor.constraint(equalTo: ipCardView.leadingAnchor, constant: 16),
             ipStack.trailingAnchor.constraint(equalTo: ipCardView.trailingAnchor, constant: -16),
             ipStack.bottomAnchor.constraint(lessThanOrEqualTo: ipCardView.bottomAnchor, constant: -16),
-            compassCard.heightAnchor.constraint(equalToConstant: 210),
-            compassCard.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
         ])
     }
 
@@ -356,14 +191,13 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
                    (iface.ifa_flags & UInt32(IFF_UP)) == UInt32(IFF_UP),
                    Int32(sa.pointee.sa_family) == AF_INET,
                    let name = String(validatingUTF8: iface.ifa_name),
-                   !name.hasPrefix("lo") {  // v2.12: 不限 en——热点接口 bridge/ap0 也取
+                   !name.hasPrefix("lo") {
                     var addr = UnsafeRawPointer(sa).load(as: sockaddr_in.self)
                     if addr.sin_addr.s_addr != INADDR_ANY {
                         var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
                         if inet_ntop(AF_INET, &addr.sin_addr, &buf, socklen_t(INET_ADDRSTRLEN)) != nil {
                             let s = String(cString: buf)
                             if !s.hasPrefix("127.") {
-                                // v2.12: 优先 WiFi（en），热点（bridge/ap0）兜底
                                 if name.hasPrefix("en") {
                                     address = s
                                 } else if address == nil {
@@ -517,7 +351,6 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
             let displayBrg = l.course >= 0 ? l.course : (lastHeading >= 0 ? lastHeading : 0)
             brgLabel.text = String(format: "航向 %.0f°%@", displayBrg, degToDir(displayBrg))
-            compassView.heading = displayBrg
         }
     }
 
@@ -528,9 +361,6 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             lastHeading = newHeading.magneticHeading
         }
         lastHeadingAcc = newHeading.headingAccuracy
-        if lastHeading >= 0 {
-            compassView.heading = lastHeading
-        }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
@@ -550,13 +380,12 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
             let displayBrg2 = l.course >= 0 ? l.course : (lastHeading >= 0 ? lastHeading : 0)
             brgLabel.text = String(format: "航向 %.0f°%@", displayBrg2, degToDir(displayBrg2))
-            compassView.heading = displayBrg2
         } else {
             latLonLabel.text = "GPS 等待定位…"
             accLabel.text = "精度 --"
             brgLabel.text = "航向 --"
             if lastHeading >= 0 {
-                compassView.heading = lastHeading
+                brgLabel.text = String(format: "航向 %.0f°%@", lastHeading, degToDir(lastHeading))
             }
         }
         if connections.isEmpty {

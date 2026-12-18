@@ -18,7 +18,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     let cardView = UIView()
     let ipCardView = UIView()
 
-    // MARK: - 核心
+    // MARK: - 鏍稿績
     static let relayVersion = "v2.15"
     let locManager = CLLocationManager()
     var lastHeading: Double = -1.0
@@ -64,12 +64,12 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
 
     // MARK: - UI
     func buildUI() {
-        titleLabel.text = "GPS 中继 \(RelayViewController.relayVersion)"
+        titleLabel.text = "GPS 涓户 \(RelayViewController.relayVersion)"
         titleLabel.font = .boldSystemFont(ofSize: 22)
         titleLabel.textColor = .label
         titleLabel.textAlignment = .left
 
-        statusPill.text = " 启动中… "
+        statusPill.text = " 鍚姩涓€?"
         statusPill.font = .boldSystemFont(ofSize: 13)
         statusPill.textColor = .white
         statusPill.textAlignment = .center
@@ -81,7 +81,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         head.axis = .horizontal
         head.spacing = 12
 
-        // 速度大卡
+        // 閫熷害澶у崱
         cardView.backgroundColor = .secondarySystemBackground
         cardView.layer.cornerRadius = 18
 
@@ -90,7 +90,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         speedLabel.textAlignment = .center
         speedLabel.text = "0"
 
-        speedUnitLabel.text = "km/h · 车机 CAN 车速"
+        speedUnitLabel.text = "km/h 路 杞︽満 CAN 杞﹂€?
         speedUnitLabel.font = .systemFont(ofSize: 12)
         speedUnitLabel.textColor = .secondaryLabel
         speedUnitLabel.textAlignment = .center
@@ -110,33 +110,32 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         dataStack.translatesAutoresizingMaskIntoConstraints = false
         cardView.addSubview(dataStack)
 
-        // 本机 IP 卡
-        ipCardView.backgroundColor = .secondarySystemBackground
+        // 鏈満 IP 鍗?        ipCardView.backgroundColor = .secondarySystemBackground
         ipCardView.layer.cornerRadius = 14
         let ipTitle = UILabel()
-        ipTitle.text = "本机 IP（车机连这个）"
+        ipTitle.text = "鏈満 IP锛堣溅鏈鸿繛杩欎釜锛?
         ipTitle.font = .systemFont(ofSize: 12)
         ipTitle.textColor = .secondaryLabel
         ipTitle.textAlignment = .center
         localIpLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 24, weight: .bold)
         localIpLabel.textColor = .systemGreen
         localIpLabel.textAlignment = .center
-        localIpLabel.text = "获取中…"
+        localIpLabel.text = "鑾峰彇涓€?
         let ipStack = UIStackView(arrangedSubviews: [ipTitle, localIpLabel])
         ipStack.axis = .vertical
         ipStack.spacing = 6
         ipStack.translatesAutoresizingMaskIntoConstraints = false
         ipCardView.addSubview(ipStack)
 
-        hintLabel.text = "车机端勾「启用」IP 留空 → 自动发现（需同一 WiFi）"
+        hintLabel.text = "杞︽満绔嬀銆屽惎鐢ㄣ€岻P 鐣欑┖ 鈫?鑷姩鍙戠幇锛堥渶鍚屼竴 WiFi锛?
         hintLabel.font = .systemFont(ofSize: 12)
         hintLabel.textColor = .tertiaryLabel
         hintLabel.textAlignment = .center
         hintLabel.numberOfLines = 0
 
-        // 文件上传
+        // 鏂囦欢涓婁紶
         let uploadBtn = UIButton(type: .system)
-        uploadBtn.setTitle("上传文件到车机", for: .normal)
+        uploadBtn.setTitle("涓婁紶鏂囦欢鍒拌溅鏈?, for: .normal)
         uploadBtn.titleLabel?.font = .boldSystemFont(ofSize: 17)
         uploadBtn.titleLabel?.textColor = .white
         uploadBtn.backgroundColor = .systemGreen
@@ -179,8 +178,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         ])
     }
 
-    // v1.2: 取本机 IP——兼容热点（bridge/ap0 等所有非回环 IPv4）
-    func getLocalIp() -> String {
+    // v1.2: 鍙栨湰鏈?IP鈥斺€斿吋瀹圭儹鐐癸紙bridge/ap0 绛夋墍鏈夐潪鍥炵幆 IPv4锛?    func getLocalIp() -> String {
         var address: String?
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         if getifaddrs(&ifaddr) == 0 {
@@ -211,7 +209,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             }
             freeifaddrs(ifaddr)
         }
-        return address ?? "未获取到（检查 WiFi）"
+        return address ?? "鏈幏鍙栧埌锛堟鏌?WiFi锛?
     }
 
     // MARK: - TCP Server (8888)
@@ -220,11 +218,11 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             listener = try NWListener(using: .tcp, on: 8888)
             listener?.stateUpdateHandler = { state in
                 if case .ready = state {
-                    self.statusPill.text = " 连接中… "
+                    self.statusPill.text = " 杩炴帴涓€?"
                     self.statusPill.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.85)
                 }
                 if case .failed = state {
-                    self.statusPill.text = " 端口占用 "
+                    self.statusPill.text = " 绔彛鍗犵敤 "
                     self.statusPill.backgroundColor = UIColor.systemRed.withAlphaComponent(0.7)
                 }
             }
@@ -233,7 +231,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             }
             listener?.start(queue: .main)
         } catch {
-            statusPill.text = " 启动失败 "
+            statusPill.text = " 鍚姩澶辫触 "
         }
     }
 
@@ -286,8 +284,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         }
     }
 
-    // MARK: - UDP 发现应答（8889）
-    func startDiscoveryListener() {
+    // MARK: - UDP 鍙戠幇搴旂瓟锛?889锛?    func startDiscoveryListener() {
         do {
             let params = NWParameters.udp
             udpListener = try NWListener(using: params, on: 8889)
@@ -320,7 +317,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         }
     }
 
-    // MARK: - 广播 GPS 位置
+    // MARK: - 骞挎挱 GPS 浣嶇疆
     func broadcastPosition() {
         guard !connections.isEmpty else { return }
         guard let loc = locManager.location, loc.coordinate.latitude != 0 else { return }
@@ -334,7 +331,8 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             "accuracy": loc.horizontalAccuracy,
             "speed": lastCarSpeed,
             "ver": RelayViewController.relayVersion,
-            "ts": Int(Date().timeIntervalSince1970 * 1000)
+            "ts": Int(loc.timestamp.timeIntervalSince1970 * 1000),  // v70: GPS fix 鏃堕棿
+            "fixMs": Int(Date().timeIntervalSince1970 * 1000)
         ]
 
         if let data = try? JSONSerialization.data(withJSONObject: response) {
@@ -344,13 +342,13 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         }
     }
 
-    // MARK: - GPS 回调
+    // MARK: - GPS 鍥炶皟
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         if let l = locations.last {
-            latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
-            accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
+            latLonLabel.text = String(format: "%.5f掳N  %.5f掳E", l.coordinate.latitude, l.coordinate.longitude)
+            accLabel.text = String(format: "绮惧害 %.1f绫?, l.horizontalAccuracy)
             let displayBrg = l.course >= 0 ? l.course : (lastHeading >= 0 ? lastHeading : 0)
-            brgLabel.text = String(format: "航向 %.0f°%@", displayBrg, degToDir(displayBrg))
+            brgLabel.text = String(format: "鑸悜 %.0f掳%@", displayBrg, degToDir(displayBrg))
         }
     }
 
@@ -365,46 +363,46 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         if let cle = error as? CLError, cle.code == .denied {
-            latLonLabel.text = "定位权限被拒——去设置开启"
-            accLabel.text = "设置 → 隐私 → 定位"
-            brgLabel.text = "授权「使用期间」"
+            latLonLabel.text = "瀹氫綅鏉冮檺琚嫆鈥斺€斿幓璁剧疆寮€鍚?
+            accLabel.text = "璁剧疆 鈫?闅愮 鈫?瀹氫綅"
+            brgLabel.text = "鎺堟潈銆屼娇鐢ㄦ湡闂淬€?
         }
     }
 
-    // MARK: - UI 刷新
+    // MARK: - UI 鍒锋柊
     func refreshUI() {
         let loc = locManager.location
         speedLabel.text = String(format: "%.0f", lastCarSpeed)
         if let l = loc, l.coordinate.latitude != 0 {
-            latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
-            accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
+            latLonLabel.text = String(format: "%.5f掳N  %.5f掳E", l.coordinate.latitude, l.coordinate.longitude)
+            accLabel.text = String(format: "绮惧害 %.1f绫?, l.horizontalAccuracy)
             let displayBrg2 = l.course >= 0 ? l.course : (lastHeading >= 0 ? lastHeading : 0)
-            brgLabel.text = String(format: "航向 %.0f°%@", displayBrg2, degToDir(displayBrg2))
+            brgLabel.text = String(format: "鑸悜 %.0f掳%@", displayBrg2, degToDir(displayBrg2))
         } else {
-            latLonLabel.text = "GPS 等待定位…"
-            accLabel.text = "精度 --"
-            brgLabel.text = "航向 --"
+            latLonLabel.text = "GPS 绛夊緟瀹氫綅鈥?
+            accLabel.text = "绮惧害 --"
+            brgLabel.text = "鑸悜 --"
             if lastHeading >= 0 {
-                brgLabel.text = String(format: "航向 %.0f°%@", lastHeading, degToDir(lastHeading))
+                brgLabel.text = String(format: "鑸悜 %.0f掳%@", lastHeading, degToDir(lastHeading))
             }
         }
         if connections.isEmpty {
-            statusPill.text = " 连接中… "
+            statusPill.text = " 杩炴帴涓€?"
             statusPill.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.85)
         } else {
-            statusPill.text = " 已连接车机 "
+            statusPill.text = " 宸茶繛鎺ヨ溅鏈?"
             statusPill.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.85)
         }
         localIpLabel.text = getLocalIp()
     }
 
     func degToDir(_ deg: Double) -> String {
-        let dirs = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"]
+        let dirs = ["鍖?, "涓滃寳", "涓?, "涓滃崡", "鍗?, "瑗垮崡", "瑗?, "瑗垮寳"]
         let idx = Int((deg + 22.5) / 45.0) % 8
         return dirs[idx]
     }
 
-    // MARK: - 文件上传
+    // MARK: - 鏂囦欢涓婁紶
     @objc func pickFile() {
         filePicker = UIDocumentPickerViewController(documentTypes: ["public.data"], in: .import)
         filePicker?.delegate = self
@@ -420,17 +418,17 @@ extension RelayViewController: UIDocumentPickerDelegate {
 
     func uploadFile(_ url: URL) {
         guard !connections.isEmpty else {
-            uploadProgressLabel.text = "未连接车机，无法上传"
+            uploadProgressLabel.text = "鏈繛鎺ヨ溅鏈猴紝鏃犳硶涓婁紶"
             return
         }
-        uploadProgressLabel.text = "读取文件…"
+        uploadProgressLabel.text = "璇诲彇鏂囦欢鈥?
         guard let data = try? Data(contentsOf: url) else {
-            uploadProgressLabel.text = "读取文件失败"
+            uploadProgressLabel.text = "璇诲彇鏂囦欢澶辫触"
             return
         }
         let fileName = url.lastPathComponent
         let fileSize = data.count
-        uploadProgressLabel.text = "上传中：\(fileName) (\(fileSize) 字节)…"
+        uploadProgressLabel.text = "涓婁紶涓細\(fileName) (\(fileSize) 瀛楄妭)鈥?
         let chunkSize = 256 * 1024
         let base64 = data.base64EncodedString()
         let totalChunks = (base64.count + chunkSize - 1) / chunkSize
@@ -444,14 +442,14 @@ extension RelayViewController: UIDocumentPickerDelegate {
 
     func sendChunks(base64: String, chunkSize: Int, totalChunks: Int, currentChunk: Int, conn: NWConnection) {
         guard currentChunk < totalChunks else {
-            uploadProgressLabel.text = "✓ 上传完成 → 车机 /sdcard/WirelessTransmission/"
+            uploadProgressLabel.text = "鉁?涓婁紶瀹屾垚 鈫?杞︽満 /sdcard/WirelessTransmission/"
             return
         }
         let start = currentChunk * chunkSize
         let end = min(start + chunkSize, base64.count)
         let chunk = String(base64[base64.index(base64.startIndex, offsetBy: start)..<base64.index(base64.startIndex, offsetBy: end)])
         conn.send(content: chunk.data(using: .utf8)!, completion: .contentProcessed { _ in
-            self.uploadProgressLabel.text = "上传中：\(currentChunk + 1)/\(totalChunks) 片…"
+            self.uploadProgressLabel.text = "涓婁紶涓細\(currentChunk + 1)/\(totalChunks) 鐗団€?
             self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks, currentChunk: currentChunk + 1, conn: conn)
         })
     }

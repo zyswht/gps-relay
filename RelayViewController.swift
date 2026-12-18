@@ -3,145 +3,1179 @@ import CoreLocation
 import Network
 import MobileCoreServices
 
-class SpeedGaugeView: UIView {
-    var speed: Double = 0.0 {
-        didSet { setNeedsDisplay() }
-    }
-    private let maxSpeed: Double = 180.0
-    private let arcSweep: Double = 240.0
-    private let startAngle: Double = 150.0
+// MARK: - Design tokens
+// All measurements inside the gauge are expressed against the 398 px outer
+// radius of the supplied reference (1044 x 1488).  The whole control scales
+// with its real UIKit bounds, so the same drawing works on every iPhone/iPad.
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = UIColor(white: 0.08, alpha: 1.0)
-        layer.cornerRadius = 12
-        clipsToBounds = true
-    }
-    required init?(coder: NSCoder) { fatalError() }
+private func dashColor(_ hex: UInt32, alpha: CGFloat = 1.0) -> UIColor {
+    let red = CGFloat((hex >> 16) & 0xFF) / 255.0
+    let green = CGFloat((hex >> 8) & 0xFF) / 255.0
+    let blue = CGFloat(hex & 0xFF) / 255.0
+    return UIColor(red: red, green: green, blue: blue, alpha: alpha)
+}
 
-    override func draw(_ rect: CGRect) {
-        let cx = bounds.midX
-        let cy = bounds.midY + 10
-        let radius = min(bounds.width, bounds.height) / 2 - 20
+private func roundedFont(_ size: CGFloat, weight: UIFont.Weight) -> UIFont {
+    let safeSize = max(1.0, size)
+    let base = UIFont.systemFont(ofSize: safeSize, weight: weight)
+    guard let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
+    return UIFont(descriptor: descriptor, size: safeSize)
+}
 
-        // 背景轨道弧（深灰）
-        let trackPath = UIBezierPath()
-        trackPath.addArc(withCenter: CGPoint(x: cx, y: cy), radius: radius,
-                         startAngle: deg2rad(startAngle), endAngle: deg2rad(startAngle + arcSweep), clockwise: false)
-        trackPath.lineWidth = 8
-        UIColor(white: 0.15, alpha: 1.0).setStroke()
-        trackPath.stroke()
+/// Two complete colour sets. DARK is the supplied neon-on-navy reference;
+/// LIGHT is a porcelain / silver / deep-teal interpretation of the same
+/// instrument. Everything is resolved from the view's real trait collection
+/// during layout and drawing, so switching iOS appearance repaints instantly.
+private struct DashboardPalette {
+    let useLight: Bool
 
-        // 进度弧（发光绿/红）
-        let speedRatio = min(speed / maxSpeed, 1.0)
-        if speedRatio > 0 {
-            // 外辉光
-            let glowPath = UIBezierPath()
-            glowPath.addArc(withCenter: CGPoint(x: cx, y: cy), radius: radius,
-                            startAngle: deg2rad(startAngle), endAngle: deg2rad(startAngle + arcSweep * CGFloat(speedRatio)), clockwise: false)
-            glowPath.lineWidth = 14
-            glowPath.lineCapStyle = .round
-            let glowColor: UIColor = speed > 120 ? UIColor(red: 1.0, green: 0.2, blue: 0.2, alpha: 0.25) : UIColor(red: 0.0, green: 1.0, blue: 0.5, alpha: 0.25)
-            glowColor.setStroke()
-            glowPath.stroke()
-
-            // 主进度弧
-            let progressPath = UIBezierPath()
-            progressPath.addArc(withCenter: CGPoint(x: cx, y: cy), radius: radius,
-                               startAngle: deg2rad(startAngle), endAngle: deg2rad(startAngle + arcSweep * CGFloat(speedRatio)), clockwise: false)
-            progressPath.lineWidth = 8
-            progressPath.lineCapStyle = .round
-            let arcColor: UIColor = speed > 120 ? UIColor(red: 1.0, green: 0.3, blue: 0.3, alpha: 1.0) : UIColor(red: 0.0, green: 1.0, blue: 0.5, alpha: 1.0)
-            arcColor.setStroke()
-            progressPath.stroke()
-        }
-
-        // 刻度线——每 20km/h 一格主刻度，每 10 一格次刻度
-        let majorTicks = 9  // 0,20,40,...,160,180 -> 9 major intervals
-        for i in 0...majorTicks {
-            let tickRatio = Double(i) / Double(majorTicks)
-            let tickAngle = startAngle + arcSweep * tickRatio
-            let innerR = radius - 14
-            let outerR = radius - 14 + 12
-            let p1 = CGPoint(x: cx + cos(deg2rad(tickAngle)) * innerR, y: cy + sin(deg2rad(tickAngle)) * innerR)
-            let p2 = CGPoint(x: cx + cos(deg2rad(tickAngle)) * outerR, y: cy + sin(deg2rad(tickAngle)) * outerR)
-            let tickPath = UIBezierPath()
-            tickPath.move(to: p1)
-            tickPath.addLine(to: p2)
-            tickPath.lineWidth = 2.0
-            UIColor(white: 0.6, alpha: 1.0).setStroke()
-            tickPath.stroke()
-
-            // 刻度数字
-            let labelR = radius - 30
-            let lp = CGPoint(x: cx + cos(deg2rad(tickAngle)) * labelR, y: cy + sin(deg2rad(tickAngle)) * labelR)
-            let val = Int(maxSpeed * tickRatio)
-            let labelAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 10, weight: .medium),
-                .foregroundColor: UIColor(white: 0.5, alpha: 1.0)
-            ]
-            let labelStr = "\(val)" as NSString
-            let labelSize = labelStr.size()
-            labelStr.draw(at: CGPoint(x: lp.x - labelSize.width / 2, y: lp.y - labelSize.height / 2), withAttributes: labelAttrs)
-        }
-
-        // 次刻度（每 10km/h）
-        let minorTicks = 18
-        for i in 0...minorTicks {
-            if i % 2 == 0 { continue }  // 跳过主刻度位置
-            let tickRatio = Double(i) / Double(minorTicks)
-            let tickAngle = startAngle + arcSweep * tickRatio
-            let innerR = radius - 14
-            let outerR = radius - 14 + 6
-            let p1 = CGPoint(x: cx + cos(deg2rad(tickAngle)) * innerR, y: cy + sin(deg2rad(tickAngle)) * innerR)
-            let p2 = CGPoint(x: cx + cos(deg2rad(tickAngle)) * outerR, y: cy + sin(deg2rad(tickAngle)) * outerR)
-            let tickPath = UIBezierPath()
-            tickPath.move(to: p1)
-            tickPath.addLine(to: p2)
-            tickPath.lineWidth = 1.0
-            UIColor(white: 0.3, alpha: 1.0).setStroke()
-            tickPath.stroke()
-        }
-
-        // 中心速度数字
-        let speedText = String(format: "%.0f", speed)
-        let numAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.monospacedDigitSystemFont(ofSize: 48, weight: .bold),
-            .foregroundColor: UIColor.white
-        ]
-        let numStr = speedText as NSString
-        let numSize = numStr.size()
-        numStr.draw(at: CGPoint(x: cx - numSize.width / 2, y: cy - numSize.height / 2 - 4), withAttributes: numAttrs)
-
-        // km/h 单位
-        let unitAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 14, weight: .medium),
-            .foregroundColor: UIColor(white: 0.5, alpha: 1.0)
-        ]
-        let unitStr = "km/h" as NSString
-        let unitSize = unitStr.size()
-        unitStr.draw(at: CGPoint(x: cx - unitSize.width / 2, y: cy + 22), withAttributes: unitAttrs)
+    init(_ traits: UITraitCollection) {
+        useLight = traits.userInterfaceStyle == .light
     }
 
-    private func deg2rad(_ deg: Double) -> CGFloat {
-        return CGFloat(deg * .pi / 180.0)
+    private func pick(_ dark: UInt32, _ light: UInt32, alpha: CGFloat = 1.0) -> UIColor {
+        dashColor(useLight ? light : dark, alpha: alpha)
+    }
+
+    // Surfaces and typography.
+    var background: UIColor { pick(0x090C0F, 0xEDF2F4) }
+    var card: UIColor { pick(0x14191E, 0xFCFDFD) }
+    var cardBorder: UIColor { pick(0x36404A, 0xD5DFE5) }
+    var cardGlow0: UIColor { pick(0x222B33, 0xFFFFFF) }
+    var cardGlow1: UIColor { pick(0x1B232A, 0xF1F6F8) }
+    var tab: UIColor { pick(0x16181B, 0xE3EBEF) }
+    var tabBorder: UIColor { pick(0x293038, 0xC8D5DD) }
+    var tabActive: UIColor { pick(0x313942, 0xFFFFFF) }
+    var tabPill0: UIColor { pick(0x34404B, 0xFFFFFF) }
+    var tabPill1: UIColor { pick(0x2E3740, 0xEEF5F7) }
+    var tabPillBorder: UIColor {
+        useLight ? dashColor(0x6D919E, alpha: 0.55) : dashColor(0x7A91A3, alpha: 0.42)
+    }
+    var tabHighlightText: UIColor { pick(0x8895A1, 0x405764) }
+    var white: UIColor { pick(0xF5F8FB, 0x152831) }
+    var secondary: UIColor { pick(0xA2ADB8, 0x5C6F7B) }
+    var headerDisconnected: UIColor { pick(0x7B8791, 0x81929D) }
+    var divider: UIColor { pick(0x32373B, 0xD4DEE3) }
+    var offlineDot: UIColor { pick(0x5D6974, 0x90A2AD) }
+    var barOff: UIColor { pick(0x31363A, 0xD3DDE2) }
+    var dotOff: UIColor { pick(0x48525D, 0xA7B7C0) }
+    var glowLead: UIColor { pick(0x38F5D3, 0x40CDBB) }
+
+    // Accents. Light mode deepens the jewel tones for contrast on porcelain.
+    var accent: UIColor { pick(0x60EDCE, 0x07917D) }
+    var accentBright: UIColor { pick(0xC6FFF5, 0xE8FFF9) }
+    var accentLead: UIColor { pick(0xF3FFFF, 0x006B60) }
+    var accentBandEdge: UIColor { pick(0xA6FFF1, 0xD7FFF8) }
+    var red: UIColor { pick(0xFF7167, 0xD14942) }
+    var redBright: UIColor { pick(0xFF5C52, 0xDC4A42) }
+    var redLead: UIColor { pick(0xFFE8E3, 0x9E302C) }
+
+    // Gauge metal, dial face and scale plate.
+    var dialCenter: UIColor { pick(0x151C23, 0xF8FBFC) }
+    var dialMid: UIColor { pick(0x131A21, 0xEFF4F6) }
+    var dialEdge: UIColor { pick(0x0E151B, 0xDDE8EC) }
+    var groove: UIColor { pick(0x070B10, 0xB5C8D0) }
+    var rim0: UIColor { pick(0x3A4650, 0x8FA4B1) }
+    var rim1: UIColor { pick(0x566572, 0xB1C3CD) }
+    var rim2: UIColor { pick(0x657582, 0xC5D5DD) }
+    var rim3: UIColor { pick(0x7D8D9A, 0xE8F0F4) }
+    var rim4: UIColor { pick(0x72818D, 0xBCCDD7) }
+    var rim5: UIColor { pick(0x374651, 0x8298A6) }
+    var plate0: UIColor { pick(0x0C141B, 0xD6E1E6) }
+    var plate1: UIColor { pick(0x19222B, 0xDCE8EC) }
+    var plate2: UIColor { pick(0x28333F, 0xE8F0F3) }
+    var plate3: UIColor { pick(0x2C3743, 0xE4EEF2) }
+    var plate4: UIColor { pick(0x303C49, 0xD9E6EB) }
+    var plateEdge: UIColor { pick(0x455361, 0xA8BAC4, alpha: 0.92) }
+
+    // Gauge content.
+    var redZoneFill: UIColor { pick(0x5A2D32, 0xF7D3CE) }
+    var tealBandStart: UIColor { pick(0x1B837E, 0x43B6A8) }
+    var tealBandMid: UIColor { pick(0x2AA699, 0x169E8C) }
+    var tealBandEnd: UIColor { pick(0x4AE8CD, 0x078775) }
+    var tickMajor: UIColor { pick(0xE4EBEF, 0x294653) }
+    var tickHalf: UIColor { pick(0xB8C7D2, 0x456473) }
+    var tickMedium: UIColor { pick(0x8B9AA5, 0x6E8794) }
+    var tickMinor: UIColor { pick(0x63717E, 0x94A7B2) }
+    var tickTealMedium: UIColor { pick(0xB8FFF0, 0xEAFFFA) }
+    var tickTealMinor: UIColor { pick(0x8FE9DC, 0xD7FAF3) }
+    var labelNormal: UIColor { pick(0xC8D2DC, 0x294653) }
+    var labelTeal: UIColor { pick(0xC3DDE0, 0x176B64) }
+    var labelRed: UIColor { pick(0xFF756D, 0xD14942) }
+}
+
+// MARK: - Data model
+
+fileprivate struct GaugeState: Equatable {
+    var speedKmh: Double?
+    var rpm: Double?
+    var gear: String?
+    var isOnline: Bool
+}
+
+fileprivate struct DashboardSnapshot: Equatable {
+    var speedKmh: Double?
+    var rpm: Double?
+    var gear: String?
+    var coolantC: Double?
+    var voltage: Double?
+    var fuelPer100: Double?
+    var fuelPercent: Double?
+    var rangeKm: Double?
+    var connectionText: String
+    var isOnline: Bool
+}
+
+private enum DemoDriveMode: Int, CaseIterable {
+    case idle = 0
+    case cruise
+    case sprint
+    case missing
+    case offline
+
+    var title: String {
+        switch self {
+        case .idle: return "怠速"
+        case .cruise: return "巡航"
+        case .sprint: return "提速"
+        case .missing: return "缺项"
+        case .offline: return "断开"
+        }
+    }
+
+    /// Preview data used only while no live car data is arriving.  The landing
+    /// state is the supplied reference: 93 km/h, D6, 2275 rpm, 90°C, 14.0 V.
+    static func snapshot(for mode: DemoDriveMode) -> DashboardSnapshot {
+        switch mode {
+        case .idle:
+            return DashboardSnapshot(speedKmh: 0, rpm: 760, gear: "D1", coolantC: 88,
+                                     voltage: 14.2, fuelPer100: 0.9, fuelPercent: 62, rangeKm: 426,
+                                     connectionText: "模拟连接", isOnline: true)
+        case .cruise:
+            return DashboardSnapshot(speedKmh: 93, rpm: 2275, gear: "D6", coolantC: 90,
+                                     voltage: 14.0, fuelPer100: 6.3, fuelPercent: 62, rangeKm: 426,
+                                     connectionText: "模拟连接", isOnline: true)
+        case .sprint:
+            return DashboardSnapshot(speedKmh: 126, rpm: 3560, gear: "D7", coolantC: 94,
+                                     voltage: 13.8, fuelPer100: 12.8, fuelPercent: 61, rangeKm: 418,
+                                     connectionText: "模拟连接", isOnline: true)
+        case .missing:
+            return DashboardSnapshot(speedKmh: 47, rpm: 1480, gear: "D4", coolantC: nil,
+                                     voltage: 13.9, fuelPer100: nil, fuelPercent: 41, rangeKm: nil,
+                                     connectionText: "模拟连接", isOnline: true)
+        case .offline:
+            return DashboardSnapshot(speedKmh: nil, rpm: nil, gear: nil, coolantC: nil,
+                                     voltage: nil, fuelPer100: nil, fuelPercent: nil, rangeKm: nil,
+                                     connectionText: "已断开", isOnline: false)
+        }
     }
 }
 
-class RelayViewController: UIViewController, CLLocationManagerDelegate {
+// MARK: - Geometry helpers
 
-    let titleLabel = UILabel()
-    let statusPill = UILabel()
-    let speedGauge = SpeedGaugeView()
-    let latLonLabel = UILabel()
-    let accLabel = UILabel()
-    let brgLabel = UILabel()
-    let localIpLabel = UILabel()
-    let hintLabel = UILabel()
-    let cardView = UIView()
-    let ipCardView = UIView()
+/// Draws clockwise in UIKit's y-down coordinate space without relying on the
+/// sometimes surprising `clockwise:` flag of UIBezierPath.addArc.
+private func dashArcPath(center: CGPoint, radius: CGFloat, startDegrees: CGFloat, endDegrees: CGFloat) -> UIBezierPath {
+    let path = UIBezierPath()
+    let span = endDegrees - startDegrees
+    let steps = max(2, Int(ceil(abs(span) / 0.75)))
+    for step in 0...steps {
+        let fraction = CGFloat(step) / CGFloat(steps)
+        let angle = (startDegrees + span * fraction) * .pi / 180.0
+        let point = CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+        if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+    }
+    return path
+}
 
+private func dashStrokeFromPath(_ context: CGContext, path: CGPath, lineWidth: CGFloat, color: UIColor) {
+    context.addPath(path)
+    context.setLineWidth(lineWidth)
+    context.setLineCap(.butt)
+    context.setLineJoin(.round)
+    context.setStrokeColor(color.cgColor)
+    context.strokePath()
+}
+
+private func dashClipToArc(_ context: CGContext, center: CGPoint, radius: CGFloat, lineWidth: CGFloat,
+                           startDegrees: CGFloat, endDegrees: CGFloat) {
+    let path = dashArcPath(center: center, radius: radius, startDegrees: startDegrees, endDegrees: endDegrees)
+    let stroked = path.cgPath.copy(strokingWithWidth: lineWidth, lineCap: .butt, lineJoin: .round, miterLimit: 10)
+    context.addPath(stroked)
+    context.clip()
+}
+
+private func dashDrawCentered(_ text: NSAttributedString, at center: CGPoint) {
+    let size = text.size()
+    text.draw(at: CGPoint(x: center.x - size.width / 2.0, y: center.y - size.height / 2.0))
+}
+
+// MARK: - Tachometer + speedometer
+
+final class SpeedGaugeView: UIView {
+    fileprivate var state = GaugeState(speedKmh: 93, rpm: 2275, gear: "D6", isOnline: true)
+    /// Outer radius in points. Set by the dashboard during layout.
+    var radius: CGFloat = 0 {
+        didSet { if oldValue != radius { setNeedsDisplay() } }
+    }
+
+    private let maxRPM: Double = 8000.0
+    private let redlineRPM: Double = 6500.0
+    private let startAngle: CGFloat = 138.0
+    private let sweepAngle: CGFloat = 264.0
+    private let redlineStartAngle: CGFloat = 138.0 + (264.0 * 6500.0 / 8000.0) // 352.5°
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        contentMode = .redraw
+        isAccessibilityElement = true
+        accessibilityLabel = "车速与转速"
+        updateAccessibility()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            setNeedsDisplay()
+        }
+    }
+
+    fileprivate func setState(_ newState: GaugeState) {
+        guard newState != state else { return }
+        state = newState
+        updateAccessibility()
+        setNeedsDisplay()
+    }
+
+    private func updateAccessibility() {
+        let speed = state.speedKmh.map { String(format: "%.0f 公里每小时", max(0.0, $0)) } ?? "暂无车速"
+        let rpm = state.rpm.map { String(format: "%.0f 转每分钟", max(0.0, $0)) } ?? "暂无转速"
+        let gear = state.gear.map { "档位 \($0)" } ?? "档位未知"
+        accessibilityValue = "\(speed)，\(rpm)，\(gear)"
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        let palette = DashboardPalette(traitCollection)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let R = radius > 0 ? radius : min(bounds.width, bounds.height) * 0.4717
+        let k = R / 398.0
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+
+        func point(radius r: CGFloat, angle: CGFloat) -> CGPoint {
+            let rad = angle * .pi / 180.0
+            return CGPoint(x: center.x + cos(rad) * r, y: center.y + sin(rad) * r)
+        }
+
+        func radialGradient(colors: [UIColor], locations: [CGFloat], start: CGFloat, end: CGFloat, clip: CGPath? = nil) {
+            guard let gradient = CGGradient(colorsSpace: colorSpace,
+                                            colors: colors.map { $0.cgColor } as CFArray,
+                                            locations: locations) else { return }
+            context.saveGState()
+            if let clip = clip {
+                context.addPath(clip)
+                context.clip()
+            }
+            context.drawRadialGradient(gradient, startCenter: center, startRadius: start,
+                                       endCenter: center, endRadius: end,
+                                       options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            context.restoreGState()
+        }
+
+        let activeRPM = state.rpm.map { max(0.0, min($0, maxRPM)) }
+        let progressAngle: CGFloat = {
+            guard let value = activeRPM else { return startAngle }
+            return startAngle + sweepAngle * CGFloat(value / maxRPM)
+        }()
+        let hasTealProgress = activeRPM != nil && (activeRPM ?? 0.0) > 0.0
+
+        // 1. Recessed dial face. The bottom fades back into the card so the
+        //    horseshoe floats instead of reading as a hard full circle.
+        let facePath = UIBezierPath(ovalIn: CGRect(x: center.x - 347.0 * k, y: center.y - 347.0 * k,
+                                                   width: 694.0 * k, height: 694.0 * k))
+        radialGradient(colors: [palette.dialCenter, palette.dialMid, palette.dialEdge],
+                       locations: [0.0, 0.68, 1.0], start: 0, end: 347.0 * k, clip: facePath.cgPath)
+        context.saveGState()
+        context.addPath(facePath.cgPath)
+        context.clip()
+        if let fade = CGGradient(colorsSpace: colorSpace,
+                                 colors: [palette.card.withAlphaComponent(0.0).cgColor,
+                                          palette.card.cgColor] as CFArray,
+                                 locations: [0.0, 1.0]) {
+            context.drawLinearGradient(fade,
+                                       start: CGPoint(x: center.x, y: center.y + 185.0 * k),
+                                       end: CGPoint(x: center.x, y: center.y + 300.0 * k),
+                                       options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        context.restoreGState()
+
+        // 2. Black groove and metallic outer bezel, both ending at the scale ends.
+        dashStrokeFromPath(context,
+                           path: dashArcPath(center: center, radius: 380.2 * k, startDegrees: startAngle, endDegrees: startAngle + sweepAngle).cgPath,
+                           lineWidth: 11.0 * k, color: palette.groove)
+        do {
+            let clip = dashArcPath(center: center, radius: 392.5 * k, startDegrees: startAngle, endDegrees: startAngle + sweepAngle)
+                .cgPath.copy(strokingWithWidth: 14.0 * k, lineCap: .butt, lineJoin: .round, miterLimit: 10)
+            radialGradient(colors: [palette.rim0, palette.rim1, palette.rim2,
+                                    palette.rim3, palette.rim4, palette.rim5],
+                           locations: [0.0, 0.18, 0.45, 0.72, 0.86, 1.0],
+                           start: 385.5 * k, end: 399.5 * k, clip: clip)
+        }
+
+        // 3. Fine and major tick scale plate.
+        do {
+            let clip = dashArcPath(center: center, radius: 362.5 * k, startDegrees: startAngle, endDegrees: startAngle + sweepAngle)
+                .cgPath.copy(strokingWithWidth: 27.0 * k, lineCap: .butt, lineJoin: .round, miterLimit: 10)
+            radialGradient(colors: [palette.plate0, palette.plate1, palette.plate2,
+                                    palette.plate3, palette.plate4],
+                           locations: [0.0, 0.14, 0.55, 0.9, 1.0],
+                           start: 348.5 * k, end: 376.0 * k, clip: clip)
+        }
+        dashStrokeFromPath(context,
+                           path: dashArcPath(center: center, radius: 375.1 * k, startDegrees: startAngle, endDegrees: startAngle + sweepAngle).cgPath,
+                           lineWidth: 1.7 * k, color: palette.plateEdge)
+
+        // 4. Redline zone.
+        do {
+            let redBand = dashArcPath(center: center, radius: 361.0 * k, startDegrees: redlineStartAngle, endDegrees: startAngle + sweepAngle)
+                .cgPath.copy(strokingWithWidth: 24.0 * k, lineCap: .butt, lineJoin: .round, miterLimit: 10)
+            context.saveGState()
+            context.addPath(redBand)
+            context.clip()
+            context.setFillColor(palette.redZoneFill.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height))
+            context.restoreGState()
+            dashStrokeFromPath(context,
+                               path: dashArcPath(center: center, radius: 372.0 * k, startDegrees: redlineStartAngle, endDegrees: startAngle + sweepAngle).cgPath,
+                               lineWidth: 2.5 * k, color: palette.redBright)
+        }
+
+        // 5. Teal progress: soft inner bloom + bright outer band.
+        let tealEndAngle = min(progressAngle, redlineStartAngle)
+        if hasTealProgress && tealEndAngle > startAngle + 0.25 {
+            // Inner glow wedge (also gives the labels a faint teal bath).
+            let wedge = UIBezierPath()
+            wedge.move(to: center)
+            let wedgeRadius = 352.0 * k
+            let steps = max(2, Int(ceil((tealEndAngle - startAngle) / 0.75)))
+            for step in 0...steps {
+                let f = CGFloat(step) / CGFloat(steps)
+                wedge.addLine(to: point(radius: wedgeRadius, angle: startAngle + (tealEndAngle - startAngle) * f))
+            }
+            wedge.close()
+            radialGradient(colors: [palette.accent.withAlphaComponent(0.0),
+                                    palette.accent.withAlphaComponent(0.045),
+                                    palette.accent.withAlphaComponent(0.115),
+                                    palette.accent.withAlphaComponent(0.225)],
+                           locations: [0.0, 0.32, 0.68, 1.0],
+                           start: 280.0 * k, end: 350.0 * k, clip: wedge.cgPath)
+
+            // Solid luminous band: brighter as it approaches the current rpm.
+            let bandClip = dashArcPath(center: center, radius: 360.5 * k, startDegrees: startAngle, endDegrees: tealEndAngle)
+                .cgPath.copy(strokingWithWidth: 23.0 * k, lineCap: .butt, lineJoin: .round, miterLimit: 10)
+            context.saveGState()
+            context.addPath(bandClip)
+            context.clip()
+            if let gradient = CGGradient(colorsSpace: colorSpace,
+                                         colors: [palette.tealBandStart.cgColor, palette.tealBandMid.cgColor,
+                                                  palette.tealBandEnd.cgColor] as CFArray,
+                                         locations: [0.0, 0.52, 1.0]) {
+                context.drawLinearGradient(gradient,
+                                           start: point(radius: 360.5 * k, angle: startAngle),
+                                           end: point(radius: 360.5 * k, angle: tealEndAngle),
+                                           options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            }
+            // Glassy highlight toward the outer edge of the band.
+            if let sheen = CGGradient(colorsSpace: colorSpace,
+                                      colors: [UIColor.white.withAlphaComponent(0.0).cgColor,
+                                               UIColor.white.withAlphaComponent(0.16).cgColor,
+                                               UIColor.white.withAlphaComponent(0.0).cgColor] as CFArray,
+                                      locations: [0.0, 0.72, 1.0]) {
+                context.drawRadialGradient(sheen, startCenter: center, startRadius: 349.0 * k,
+                                           endCenter: center, endRadius: 374.0 * k,
+                                           options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            }
+            context.restoreGState()
+
+            dashStrokeFromPath(context,
+                               path: dashArcPath(center: center, radius: 372.0 * k, startDegrees: startAngle, endDegrees: tealEndAngle).cgPath,
+                               lineWidth: 2.3 * k, color: palette.accentBandEdge)
+            dashStrokeFromPath(context,
+                               path: dashArcPath(center: center, radius: 349.2 * k, startDegrees: startAngle, endDegrees: tealEndAngle).cgPath,
+                               lineWidth: 1.4 * k, color: palette.accent.withAlphaComponent(0.55))
+        }
+
+        // 6. Tachometer ticks. 50 rpm minor, 100 rpm medium, 500 rpm half,
+        //    1000 rpm major. Tick tiers use the same colours as the reference.
+        let normalMajor = palette.tickMajor
+        let normalHalf = palette.tickHalf
+        let normalMedium = palette.tickMedium
+        let normalMinor = palette.tickMinor
+        for index in 0...160 {
+            let tickRPM = Double(index) * 50.0
+            let angle = startAngle + sweepAngle * CGFloat(tickRPM / maxRPM)
+            var inner = 352.0
+            var outer = 358.0
+            var lineWidth = 2.2
+            var normalColor = normalMinor
+            var tier = 0 // 0 minor, 1 medium, 2 half, 3 major
+            if index % 20 == 0 {
+                inner = 325.0; outer = 373.0; lineWidth = 4.2; normalColor = normalMajor; tier = 3
+            } else if index % 10 == 0 {
+                inner = 333.0; outer = 367.0; lineWidth = 3.5; normalColor = normalHalf; tier = 2
+            } else if index % 2 == 0 {
+                inner = 345.0; outer = 362.0; lineWidth = 2.8; normalColor = normalMedium; tier = 1
+            }
+            var color = normalColor
+            if tickRPM >= redlineRPM {
+                color = palette.red
+            } else if hasTealProgress && tickRPM <= (activeRPM ?? 0.0) + 0.1 {
+                if tier >= 2 {
+                    color = palette.accentBright
+                } else if tier == 1 {
+                    color = palette.tickTealMedium
+                } else {
+                    color = palette.tickTealMinor
+                }
+            }
+            let p1 = point(radius: CGFloat(inner) * k, angle: angle)
+            let p2 = point(radius: CGFloat(outer) * k, angle: angle)
+            let path = UIBezierPath()
+            path.move(to: p1)
+            path.addLine(to: p2)
+            dashStrokeFromPath(context, path: path.cgPath, lineWidth: CGFloat(lineWidth) * k, color: color)
+        }
+
+        // 7. Glowing current-rpm blade.
+        if let rpmValue = activeRPM, rpmValue > 0.0 {
+            let inRed = progressAngle > redlineStartAngle
+            let lineColor = inRed ? palette.redLead : palette.accentLead
+            let glowColor = inRed ? palette.red : palette.glowLead
+            let blade = UIBezierPath()
+            blade.move(to: point(radius: 318.0 * k, angle: progressAngle))
+            blade.addLine(to: point(radius: 392.0 * k, angle: progressAngle))
+            context.saveGState()
+            context.setShadow(offset: .zero, blur: 15.0 * k, color: glowColor.withAlphaComponent(inRed ? 0.8 : 0.92).cgColor)
+            context.addPath(blade.cgPath)
+            context.setLineWidth(5.4 * k)
+            context.setLineCap(.round)
+            context.setStrokeColor(lineColor.cgColor)
+            context.strokePath()
+            context.restoreGState()
+            context.addPath(blade.cgPath)
+            context.setLineWidth(4.6 * k)
+            context.setLineCap(.round)
+            context.setStrokeColor(lineColor.cgColor)
+            context.strokePath()
+        }
+
+        // 8. Scale numbers 0...8, counter-clockwise? No: 138° -> 402° runs
+        //    lower-left, up over the top, to lower-right like a real tach.
+        let labelFont = roundedFont(48.0 * k, weight: .regular)
+        for value in 0...8 {
+            let angle = startAngle + 33.0 * CGFloat(value)
+            let anchor = point(radius: 281.5 * k, angle: angle)
+            let isInTeal = hasTealProgress && CGFloat(value) <= CGFloat((activeRPM ?? 0.0) / 1000.0) + 0.004
+            var color = palette.labelNormal
+            if value >= 7 {
+                color = palette.labelRed
+            } else if isInTeal {
+                color = palette.labelTeal
+            }
+            let attributes: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: color]
+            dashDrawCentered(NSAttributedString(string: "\(value)", attributes: attributes), at: anchor)
+        }
+
+        // 9. Centre information: gear, driving speed, unit and rpm.
+        let gearText = state.gear ?? "--"
+        let gearColor = state.isOnline ? palette.accent : palette.offlineDot
+        let gearAttributes: [NSAttributedString.Key: Any] = [
+            .font: roundedFont(58.0 * k, weight: .bold),
+            .foregroundColor: gearColor
+        ]
+        dashDrawCentered(NSAttributedString(string: gearText, attributes: gearAttributes),
+                         at: CGPoint(x: center.x, y: center.y - 155.0 * k))
+
+        let speedText: String
+        if let speed = state.speedKmh, speed.isFinite {
+            speedText = String(format: "%.0f", max(0.0, min(999.0, speed)))
+        } else {
+            speedText = "--"
+        }
+        let speedSize: CGFloat
+        if speedText.count >= 3 { speedSize = 194.0 * k }
+        else if speedText.count == 1 { speedSize = 228.0 * k }
+        else { speedSize = 222.0 * k }
+        let speedAttributes: [NSAttributedString.Key: Any] = [
+            .font: roundedFont(speedSize, weight: .regular),
+            .foregroundColor: state.speedKmh == nil ? palette.secondary : palette.white,
+            .kern: -2.1 * k
+        ]
+        dashDrawCentered(NSAttributedString(string: speedText, attributes: speedAttributes),
+                         at: CGPoint(x: center.x, y: center.y - 6.0 * k))
+
+        let unitAttributes: [NSAttributedString.Key: Any] = [
+            .font: roundedFont(54.0 * k, weight: .regular),
+            .foregroundColor: palette.secondary
+        ]
+        dashDrawCentered(NSAttributedString(string: "km/h", attributes: unitAttributes),
+                         at: CGPoint(x: center.x, y: center.y + 126.0 * k))
+
+        let rpmText: String
+        if let rpm = state.rpm, rpm.isFinite {
+            rpmText = String(format: "%.0f", max(0.0, rpm))
+        } else {
+            rpmText = "--"
+        }
+        let rpmLine = NSMutableAttributedString(string: rpmText, attributes: [
+            .font: roundedFont(66.0 * k, weight: .regular),
+            .foregroundColor: state.rpm == nil ? palette.secondary : palette.white
+        ])
+        rpmLine.append(NSAttributedString(string: " rpm", attributes: [
+            .font: roundedFont(34.0 * k, weight: .regular),
+            .foregroundColor: palette.secondary
+        ]))
+        dashDrawCentered(rpmLine, at: CGPoint(x: center.x, y: center.y + 246.0 * k))
+    }
+}
+
+// MARK: - Dashboard card (static chrome, header, metrics, fuel)
+
+private enum MetricIconKind {
+    case coolant
+    case battery
+    case droplet
+}
+
+private struct CardLayout {
+    let c: CGFloat
+    let radius: CGFloat
+    let center: CGPoint
+    let headerY: CGFloat
+    let dividerY: CGFloat
+    let titleY: CGFloat
+    let valueY: CGFloat
+    let pagerY: CGFloat
+    let fuelY: CGFloat
+}
+
+final class DashboardCardView: UIView {
+    let gaugeView = SpeedGaugeView()
+    let detailsButton = UIButton(type: .custom)
+
+    private var snapshot = DemoDriveMode.snapshot(for: .cruise)
+    private var lastApplied: DashboardSnapshot?
+    private var palette: DashboardPalette { DashboardPalette(traitCollection) }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        contentMode = .redraw
+
+        gaugeView.isUserInteractionEnabled = false
+        addSubview(gaugeView)
+
+        detailsButton.backgroundColor = .clear
+        detailsButton.accessibilityLabel = "车况详情"
+        detailsButton.accessibilityHint = "查看 GPS、网络信息和上传文件"
+        detailsButton.showsTouchWhenHighlighted = false
+        addSubview(detailsButton)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            gaugeView.setNeedsDisplay()
+            setNeedsDisplay()
+        }
+    }
+
+    fileprivate func apply(_ newSnapshot: DashboardSnapshot) {
+        guard newSnapshot != lastApplied else { return }
+        lastApplied = newSnapshot
+        snapshot = newSnapshot
+        gaugeView.setState(GaugeState(speedKmh: newSnapshot.speedKmh, rpm: newSnapshot.rpm,
+                                      gear: newSnapshot.gear, isOnline: newSnapshot.isOnline))
+        setNeedsDisplay()
+    }
+
+    private func makeLayout(for size: CGSize) -> CardLayout {
+        let c = max(0.001, size.width / 957.0)
+        return CardLayout(c: c,
+                          radius: size.width * 0.42,
+                          center: CGPoint(x: size.midX, y: size.height * 0.401),
+                          headerY: size.height * 0.060,
+                          dividerY: size.height * 0.657,
+                          titleY: size.height * 0.724,
+                          valueY: size.height * 0.775,
+                          pagerY: size.height * 0.834,
+                          fuelY: size.height * 0.940)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let layout = makeLayout(for: bounds.size)
+        let side = layout.radius * 2.12
+        gaugeView.radius = layout.radius
+        gaugeView.frame = CGRect(x: layout.center.x - side / 2.0, y: layout.center.y - side / 2.0,
+                                 width: side, height: side)
+        detailsButton.frame = CGRect(x: bounds.width * 0.64, y: layout.headerY - 26.0 * layout.c,
+                                     width: bounds.width * 0.36, height: 52.0 * layout.c)
+        setNeedsDisplay()
+    }
+
+    private func formatted(_ value: Double?, decimals: Int) -> String {
+        guard let value = value, value.isFinite else { return "--" }
+        return String(format: "%.\(decimals)f", value)
+    }
+
+    // MARK: Drawing
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        let size = bounds.size
+        let layout = makeLayout(for: size)
+        drawCardChrome(context, size: size, layout: layout)
+        drawHeader(context, size: size, layout: layout)
+        drawMetrics(context, size: size, layout: layout)
+        drawPager(context, size: size, layout: layout)
+        drawFuelRow(context, size: size, layout: layout)
+    }
+
+    private func drawCardChrome(_ context: CGContext, size: CGSize, layout: CardLayout) {
+        let c = layout.c
+        let cardRect = bounds.insetBy(dx: 0.6, dy: 0.6)
+        let cardPath = UIBezierPath(roundedRect: cardRect, cornerRadius: 28.0 * c)
+        context.saveGState()
+        context.addPath(cardPath.cgPath)
+        context.clip()
+        context.setFillColor(palette.card.cgColor)
+        context.fill(bounds)
+
+        // Soft cool spotlight spilling down from the top centre.
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        if let gradient = CGGradient(colorsSpace: colorSpace,
+                                     colors: [palette.cardGlow0.cgColor, palette.cardGlow1.cgColor,
+                                              palette.card.cgColor] as CFArray,
+                                     locations: [0.0, 0.35, 1.0]) {
+            let topCenter = CGPoint(x: size.width * 0.5, y: size.height * 0.012)
+            context.drawRadialGradient(gradient, startCenter: topCenter, startRadius: 0,
+                                       endCenter: topCenter, endRadius: size.width * 0.6,
+                                       options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        context.restoreGState()
+
+        context.addPath(cardPath.cgPath)
+        context.setLineWidth(1.15)
+        context.setStrokeColor(palette.cardBorder.cgColor)
+        context.strokePath()
+    }
+
+    private func drawHeader(_ context: CGContext, size: CGSize, layout: CardLayout) {
+        let c = layout.c
+        let y = layout.headerY
+        let dotCenter = CGPoint(x: 67.0 * c, y: y)
+        let dotRadius = 8.5 * c
+        let dotColor = snapshot.isOnline ? palette.accent : palette.offlineDot
+        context.saveGState()
+        if snapshot.isOnline {
+            context.setShadow(offset: .zero, blur: 8.0 * c, color: palette.accent.withAlphaComponent(0.75).cgColor)
+        }
+        context.setFillColor(dotColor.cgColor)
+        context.fillEllipse(in: CGRect(x: dotCenter.x - dotRadius, y: dotCenter.y - dotRadius,
+                                       width: dotRadius * 2.0, height: dotRadius * 2.0))
+        context.restoreGState()
+
+        // OBD is heavier and brighter than the connection state beside it.
+        let obdFont = roundedFont(41.0 * c, weight: .bold)
+        let obd = NSAttributedString(string: "OBD", attributes: [
+            .font: obdFont,
+            .foregroundColor: snapshot.isOnline ? palette.white : palette.secondary
+        ])
+        let obdSize = obd.size()
+        let obdX = 94.0 * c
+        obd.draw(at: CGPoint(x: obdX, y: y - obdSize.height / 2.0))
+
+        let stateFont = UIFont.systemFont(ofSize: 35.0 * c, weight: .regular)
+        let stateText = NSAttributedString(string: snapshot.connectionText, attributes: [
+            .font: stateFont,
+            .foregroundColor: snapshot.isOnline ? palette.secondary : palette.headerDisconnected
+        ])
+        let stateSize = stateText.size()
+        stateText.draw(at: CGPoint(x: obdX + obdSize.width + 17.0 * c, y: y - stateSize.height / 2.0))
+
+        // "车况详情" and the hand-drawn expand arrows, right aligned together.
+        let detailFont = UIFont.systemFont(ofSize: 35.0 * c, weight: .regular)
+        let details = NSAttributedString(string: "车况详情", attributes: [
+            .font: detailFont,
+            .foregroundColor: palette.secondary
+        ])
+        let detailSize = details.size()
+        let rightPad = 65.0 * c
+        let iconWidth = 40.0 * c
+        let iconGap = 23.0 * c
+        let groupRight = size.width - rightPad
+        let textRight = groupRight - iconWidth - iconGap
+        details.draw(at: CGPoint(x: textRight - detailSize.width, y: y - detailSize.height / 2.0))
+        drawExpandIcon(context, in: CGRect(x: groupRight - iconWidth, y: y - iconWidth / 2.0,
+                                           width: iconWidth, height: iconWidth),
+                       color: palette.secondary)
+    }
+
+    private func drawExpandIcon(_ context: CGContext, in rect: CGRect, color: UIColor) {
+        let u = rect.width / 40.0
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * u, y: rect.minY + y * u)
+        }
+        let path = UIBezierPath()
+        // North-east arrow.
+        path.move(to: point(20, 20)); path.addLine(to: point(36, 4))
+        path.move(to: point(24, 4)); path.addLine(to: point(36, 4)); path.addLine(to: point(36, 16))
+        // South-west arrow.
+        path.move(to: point(19, 21)); path.addLine(to: point(4, 36))
+        path.move(to: point(4, 24)); path.addLine(to: point(4, 36)); path.addLine(to: point(16, 36))
+
+        context.saveGState()
+        context.addPath(path.cgPath)
+        context.setLineWidth(3.3 * u)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.setStrokeColor(color.cgColor)
+        context.strokePath()
+        context.restoreGState()
+    }
+
+    private func textWidth(_ string: String, font: UIFont) -> CGFloat {
+        (string as NSString).size(withAttributes: [.font: font]).width
+    }
+
+    private func drawMetrics(_ context: CGContext, size: CGSize, layout: CardLayout) {
+        let c = layout.c
+        let columns: [CGFloat] = [0.190, 0.468, 0.775]
+        let iconBox: CGFloat = 44.0 * c
+        let iconGap: CGFloat = 10.0 * c
+        let titleFont = UIFont.systemFont(ofSize: 35.0 * c, weight: .regular)
+        let titles = ["水温", "电瓶电压", "瞬时油耗"]
+        let kinds: [MetricIconKind] = [.coolant, .battery, .droplet]
+        let numericFont = roundedFont(65.0 * c, weight: .medium)
+        let unitFont = roundedFont(41.0 * c, weight: .regular)
+
+        // Hairline separators.
+        context.saveGState()
+        context.setStrokeColor(palette.divider.cgColor)
+        context.setLineWidth(2.0 * c)
+        context.setLineCap(.butt)
+        for fraction in [0.329, 0.605] as [CGFloat] {
+            context.move(to: CGPoint(x: size.width * fraction, y: layout.titleY - 10.0 * c))
+            context.addLine(to: CGPoint(x: size.width * fraction, y: layout.valueY + 14.0 * c))
+        }
+        context.strokePath()
+        context.restoreGState()
+
+        let numbers = [formatted(snapshot.coolantC, decimals: 0),
+                       formatted(snapshot.voltage, decimals: 1),
+                       formatted(snapshot.fuelPer100, decimals: 1)]
+        let units = ["°C", "V", "L/100 km"]
+        let available = [snapshot.coolantC != nil, snapshot.voltage != nil, snapshot.fuelPer100 != nil]
+
+        for index in 0..<3 {
+            let columnCenter = size.width * columns[index]
+            let title = NSAttributedString(string: titles[index], attributes: [
+                .font: titleFont,
+                .foregroundColor: palette.secondary
+            ])
+            let tw = title.size().width
+            let groupWidth = iconBox + iconGap + tw
+            let groupLeft = columnCenter - groupWidth / 2.0
+            drawMetricIcon(kind: kinds[index],
+                           center: CGPoint(x: groupLeft + iconBox / 2.0, y: layout.titleY),
+                           c: c, color: palette.secondary)
+            title.draw(at: CGPoint(x: groupLeft + iconBox + iconGap,
+                                   y: layout.titleY - title.size().height / 2.0))
+
+            let value = NSMutableAttributedString(string: numbers[index], attributes: [
+                .font: numericFont,
+                .foregroundColor: available[index] ? palette.white : palette.secondary
+            ])
+            value.append(NSAttributedString(string: " " + units[index], attributes: [
+                .font: unitFont,
+                .foregroundColor: palette.secondary
+            ]))
+            dashDrawCentered(value, at: CGPoint(x: columnCenter, y: layout.valueY))
+        }
+    }
+
+    // MARK: Vector line icons (no image assets needed)
+
+    private func drawMetricIcon(kind: MetricIconKind, center: CGPoint, c: CGFloat, color: UIColor) {
+        let ox = center.x - 22.0 * c
+        let oy = center.y - 22.0 * c
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * c, y: oy + y * c) }
+        func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: ox + x * c, y: oy + y * c, width: w * c, height: h * c)
+        }
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        context.saveGState()
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(3.1 * c)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+
+        switch kind {
+        case .coolant:
+            // Thermometer stem.
+            let stem = UIBezierPath(roundedRect: rect(15.0, 3.0, 10.0, 25.0), cornerRadius: 5.0 * c)
+            context.addPath(stem.cgPath); context.strokePath()
+            // Small temperature ticks on the right of the stem.
+            let ticks = UIBezierPath()
+            ticks.move(to: point(26.0, 11.0)); ticks.addLine(to: point(31.0, 11.0))
+            ticks.move(to: point(26.0, 17.0)); ticks.addLine(to: point(30.0, 17.0))
+            context.addPath(ticks.cgPath); context.strokePath()
+            // Two coolant waves below.
+            for (baseline, amplitude) in [(31.0, 4.2), (37.4, 3.5)] {
+                let wave = UIBezierPath()
+                wave.move(to: point(2.0, CGFloat(baseline)))
+                wave.addCurve(to: point(22.0, CGFloat(baseline)),
+                              controlPoint1: point(8.0, CGFloat(baseline - amplitude)),
+                              controlPoint2: point(16.0, CGFloat(baseline - amplitude)))
+                wave.addCurve(to: point(42.0, CGFloat(baseline)),
+                              controlPoint1: point(28.0, CGFloat(baseline + amplitude)),
+                              controlPoint2: point(36.0, CGFloat(baseline + amplitude)))
+                context.addPath(wave.cgPath); context.strokePath()
+            }
+
+        case .battery:
+            // Main battery shell with two top contacts.
+            let body = UIBezierPath(roundedRect: rect(4.5, 10.0, 33.0, 25.0), cornerRadius: 3.0 * c)
+            context.addPath(body.cgPath); context.strokePath()
+            let contacts = UIBezierPath()
+            contacts.move(to: point(11.0, 5.5)); contacts.addLine(to: point(17.0, 5.5))
+            contacts.move(to: point(27.0, 5.5)); contacts.addLine(to: point(33.0, 5.5))
+            context.addPath(contacts.cgPath); context.strokePath()
+            // Minus on the left, plus on the right.
+            let symbols = UIBezierPath()
+            symbols.move(to: point(11.0, 22.0)); symbols.addLine(to: point(19.0, 22.0))
+            symbols.move(to: point(25.0, 22.0)); symbols.addLine(to: point(34.0, 22.0))
+            symbols.move(to: point(29.5, 17.5)); symbols.addLine(to: point(29.5, 26.5))
+            context.addPath(symbols.cgPath); context.strokePath()
+
+        case .droplet:
+            let drop = UIBezierPath()
+            drop.move(to: point(22.0, 3.0))
+            drop.addCurve(to: point(7.0, 28.5), controlPoint1: point(18.0, 11.5), controlPoint2: point(7.0, 20.0))
+            drop.addCurve(to: point(22.0, 42.0), controlPoint1: point(7.0, 35.4), controlPoint2: point(13.0, 42.0))
+            drop.addCurve(to: point(37.5, 28.5), controlPoint1: point(31.0, 42.0), controlPoint2: point(37.5, 35.4))
+            drop.addCurve(to: point(22.0, 3.0), controlPoint1: point(37.5, 20.0), controlPoint2: point(26.0, 11.5))
+            drop.close()
+            context.addPath(drop.cgPath); context.strokePath()
+            let shine = UIBezierPath()
+            shine.move(to: point(15.0, 29.0))
+            shine.addCurve(to: point(21.5, 35.0), controlPoint1: point(15.0, 32.6), controlPoint2: point(17.7, 35.0))
+            context.addPath(shine.cgPath); context.strokePath()
+        }
+        context.restoreGState()
+    }
+
+    private func drawPager(_ context: CGContext, size: CGSize, layout: CardLayout) {
+        let c = layout.c
+        let spacing = 89.0 * c
+        let y = layout.pagerY
+        let firstCenter = CGPoint(x: size.midX - spacing, y: y)
+        let pillW = 47.0 * c
+        let pillH = 15.0 * c
+        context.saveGState()
+        context.setFillColor(palette.white.cgColor)
+        let pill = UIBezierPath(roundedRect: CGRect(x: firstCenter.x - pillW / 2.0, y: y - pillH / 2.0,
+                                                    width: pillW, height: pillH),
+                                cornerRadius: pillH / 2.0)
+        context.addPath(pill.cgPath); context.fillPath()
+        context.setFillColor(palette.dotOff.cgColor)
+        let r = 7.25 * c
+        for offset in [CGFloat(0.0), spacing] {
+            let dotCenter = CGPoint(x: size.midX + offset, y: y)
+            context.fillEllipse(in: CGRect(x: dotCenter.x - r, y: dotCenter.y - r, width: r * 2.0, height: r * 2.0))
+        }
+        context.restoreGState()
+    }
+
+    private func drawFuelRow(_ context: CGContext, size: CGSize, layout: CardLayout) {
+        let c = layout.c
+        let y = layout.fuelY
+        let hasFuelPercent = snapshot.fuelPercent != nil
+        let fuelColor = hasFuelPercent ? palette.accent : palette.offlineDot
+        drawFuelPumpIcon(center: CGPoint(x: 73.0 * c, y: y), c: c, color: fuelColor)
+
+        // 62 % — large white number, smaller muted percent sign.
+        let percentString: String
+        if let percent = snapshot.fuelPercent, percent.isFinite {
+            percentString = formatted(max(0.0, min(100.0, percent)), decimals: 0)
+        } else {
+            percentString = "--"
+        }
+        let percentText = NSMutableAttributedString(string: percentString, attributes: [
+            .font: roundedFont(50.0 * c, weight: .medium),
+            .foregroundColor: hasFuelPercent ? palette.white : palette.secondary
+        ])
+        percentText.append(NSAttributedString(string: " %", attributes: [
+            .font: roundedFont(35.0 * c, weight: .regular),
+            .foregroundColor: palette.secondary
+        ]))
+        let percentSize = percentText.size()
+        percentText.draw(at: CGPoint(x: 113.0 * c, y: y - percentSize.height / 2.0))
+
+        // 20-segment fuel gauge. Fill each segment fractionally so 62 % ends
+        // part-way through the thirteenth segment, like the reference.
+        let segmentCount = 20
+        let pitch = 21.0 * c
+        let segW = 17.0 * c
+        let segH = 18.0 * c
+        let barX = 236.0 * c
+        let barTop = y - segH / 2.0
+        let clamped = CGFloat(max(0.0, min(100.0, snapshot.fuelPercent ?? 0.0)) / 100.0)
+        let filledUnits = clamped * CGFloat(segmentCount)
+        for index in 0..<segmentCount {
+            let segRect = CGRect(x: barX + CGFloat(index) * pitch, y: barTop, width: segW, height: segH)
+            let segPath = UIBezierPath(roundedRect: segRect, cornerRadius: 2.0 * c)
+            context.addPath(segPath.cgPath)
+            context.setFillColor(palette.barOff.cgColor)
+            context.fillPath()
+            let amount = max(0.0, min(1.0, filledUnits - CGFloat(index)))
+            if amount > 0.0 {
+                context.saveGState()
+                if amount < 1.0 {
+                    context.clip(to: CGRect(x: segRect.minX, y: segRect.minY, width: segRect.width * amount, height: segRect.height))
+                }
+                context.addPath(segPath.cgPath)
+                context.setFillColor(palette.accent.cgColor)
+                context.fillPath()
+                context.restoreGState()
+            }
+        }
+
+        // 续航 426 km — right aligned to the same inset as the card content.
+        let rangeString: String
+        if let range = snapshot.rangeKm, range.isFinite {
+            rangeString = formatted(max(0.0, range), decimals: 0)
+        } else {
+            rangeString = "--"
+        }
+        let rangeText = NSMutableAttributedString(string: "续航 ", attributes: [
+            .font: UIFont.systemFont(ofSize: 38.0 * c, weight: .regular),
+            .foregroundColor: palette.secondary
+        ])
+        rangeText.append(NSAttributedString(string: rangeString, attributes: [
+            .font: roundedFont(50.0 * c, weight: .medium),
+            .foregroundColor: snapshot.rangeKm == nil ? palette.secondary : palette.white
+        ]))
+        rangeText.append(NSAttributedString(string: " km", attributes: [
+            .font: roundedFont(34.0 * c, weight: .regular),
+            .foregroundColor: palette.secondary
+        ]))
+        let rangeSize = rangeText.size()
+        rangeText.draw(at: CGPoint(x: size.width - 57.0 * c - rangeSize.width, y: y - rangeSize.height / 2.0))
+    }
+
+    private func drawFuelPumpIcon(center: CGPoint, c: CGFloat, color: UIColor) {
+        let ox = center.x - 22.0 * c
+        let oy = center.y - 22.0 * c
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * c, y: oy + y * c) }
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        context.saveGState()
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(3.1 * c)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+
+        // Pump body with its little foot extending left, plus the horizontal
+        // mid-band. Coordinates are hand-traced from the reference glyph.
+        let body = UIBezierPath()
+        body.move(to: point(5.5, 40.0))
+        body.addLine(to: point(5.5, 9.0))
+        body.addQuadCurve(to: point(10.5, 4.0), controlPoint: point(5.5, 4.0))
+        body.addLine(to: point(20.5, 4.0))
+        body.addQuadCurve(to: point(25.5, 9.0), controlPoint: point(25.5, 4.0))
+        body.addLine(to: point(25.5, 40.0))
+        body.move(to: point(2.0, 40.0)); body.addLine(to: point(30.0, 40.0))
+        body.move(to: point(5.5, 17.0)); body.addLine(to: point(25.5, 17.0))
+        context.addPath(body.cgPath); context.strokePath()
+
+        // Nozzle and curved hose connecting to the mid-band.
+        let nozzle = UIBezierPath()
+        nozzle.move(to: point(32.5, 8.0))
+        nozzle.addLine(to: point(37.0, 12.0))
+        nozzle.addLine(to: point(41.0, 18.0))
+        nozzle.addLine(to: point(41.0, 32.0))
+        nozzle.addCurve(to: point(35.5, 39.0), controlPoint1: point(41.0, 36.0), controlPoint2: point(38.5, 39.0))
+        nozzle.addCurve(to: point(30.5, 33.0), controlPoint1: point(32.5, 39.0), controlPoint2: point(30.5, 36.0))
+        nozzle.addLine(to: point(30.5, 26.5))
+        nozzle.addCurve(to: point(26.5, 22.5), controlPoint1: point(30.5, 24.3), controlPoint2: point(28.6, 22.5))
+        nozzle.addLine(to: point(25.5, 22.5))
+        context.addPath(nozzle.cgPath); context.strokePath()
+
+        // Small diamond-shaped trigger hole inside the nozzle head.
+        let hole = UIBezierPath()
+        hole.move(to: point(36.2, 15.3))
+        hole.addLine(to: point(38.4, 18.2))
+        hole.addLine(to: point(36.2, 21.2))
+        hole.addLine(to: point(34.7, 18.3))
+        hole.close()
+        context.setLineWidth(2.2 * c)
+        context.addPath(hole.cgPath); context.strokePath()
+        context.restoreGState()
+    }
+}
+
+// MARK: - Mode tab bar
+
+final class ModeTabBar: UIView {
+    private let titles = ["怠速", "巡航", "提速", "缺项", "断开"]
+    private var buttons: [UIButton] = []
+    var onSelect: ((Int) -> Void)?
+    var selectedIndex: Int = 1 {
+        didSet {
+            if oldValue != selectedIndex {
+                updateButtonStyles()
+                setNeedsDisplay()
+            }
+        }
+    }
+    private var palette: DashboardPalette { DashboardPalette(traitCollection) }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        contentMode = .redraw
+        for (index, title) in titles.enumerated() {
+            let button = UIButton(type: .custom)
+            button.tag = index
+            button.setTitle(title, for: .normal)
+            button.setTitleColor(palette.secondary, for: .normal)
+            button.titleLabel?.textAlignment = .center
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.titleLabel?.minimumScaleFactor = 0.7
+            button.addTarget(self, action: #selector(tabTapped(_:)), for: .touchUpInside)
+            addSubview(button)
+            buttons.append(button)
+        }
+        updateButtonStyles()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            updateButtonStyles()
+            setNeedsDisplay()
+        }
+    }
+
+    @objc private func tabTapped(_ sender: UIButton) {
+        selectedIndex = sender.tag
+        onSelect?(sender.tag)
+    }
+
+    private func metrics() -> (scale: CGFloat, pad: CGFloat, cellWidth: CGFloat) {
+        let s = max(0.001, bounds.width / 950.0)
+        let pad = 9.0 * s
+        let cellWidth = max(1.0, (bounds.width - pad * 2.0) / CGFloat(titles.count))
+        return (s, pad, cellWidth)
+    }
+
+    private func updateButtonStyles() {
+        let s = metrics().scale
+        for (index, button) in buttons.enumerated() {
+            let selected = index == selectedIndex
+            let fontSize = 44.0 * s
+            let font = UIFont.systemFont(ofSize: fontSize, weight: selected ? .medium : .regular)
+            button.titleLabel?.font = font
+            button.setTitleColor(selected ? palette.white : palette.secondary, for: .normal)
+            button.setTitleColor(selected ? palette.white : palette.tabHighlightText, for: .highlighted)
+            button.accessibilityTraits = selected ? [.button, .selected] : .button
+            button.accessibilityLabel = titles[index] + (selected ? "，已选中" : "")
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let layout = metrics()
+        for (index, button) in buttons.enumerated() {
+            button.frame = CGRect(x: layout.pad + CGFloat(index) * layout.cellWidth, y: 0,
+                                  width: layout.cellWidth, height: bounds.height)
+        }
+        updateButtonStyles()
+        setNeedsDisplay()
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        let layout = metrics()
+        let radius = bounds.height * 0.24
+        let bgPath = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: radius)
+        context.saveGState()
+        context.addPath(bgPath.cgPath)
+        context.setFillColor(palette.tab.cgColor)
+        context.fillPath()
+        context.restoreGState()
+        context.addPath(bgPath.cgPath)
+        context.setLineWidth(0.8)
+        context.setStrokeColor(palette.tabBorder.cgColor)
+        context.strokePath()
+
+        // Selected pill.
+        let pillH = bounds.height * 0.82
+        let pillW = layout.cellWidth
+        let pillRect = CGRect(x: layout.pad + CGFloat(selectedIndex) * layout.cellWidth,
+                              y: (bounds.height - pillH) / 2.0, width: pillW, height: pillH)
+        let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: pillH * 0.26)
+        context.saveGState()
+        context.addPath(pillPath.cgPath)
+        context.clip()
+        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                     colors: [palette.tabPill0.cgColor, palette.tabPill1.cgColor] as CFArray,
+                                     locations: [0.0, 1.0]) {
+            context.drawLinearGradient(gradient, start: CGPoint(x: pillRect.midX, y: pillRect.minY),
+                                       end: CGPoint(x: pillRect.midX, y: pillRect.maxY), options: [])
+        }
+        context.restoreGState()
+        context.addPath(pillPath.cgPath)
+        context.setLineWidth(0.9)
+        context.setStrokeColor(palette.tabPillBorder.cgColor)
+        context.strokePath()
+    }
+}
+
+// MARK: - Relay view controller
+
+final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     static let relayVersion = "v2.18"
+
+    // Dashboard views.
+    private let dashboardCard = DashboardCardView()
+    private let tabBar = ModeTabBar()
+    private let dataModeLabel = UILabel()
+    private let toastLabel = UILabel()
+    private var selectedDemoMode: DemoDriveMode = .cruise
+    private var toastHideWorkItem: DispatchWorkItem?
+    private var serverStateText = "启动中…"
+
+    private var palette: DashboardPalette { DashboardPalette(traitCollection) }
+
+    // MARK: Core
     let locManager = CLLocationManager()
     var lastHeading: Double = -1.0
     var lastHeadingAcc: Double = -1.0
@@ -153,9 +1187,26 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     var lastCarSpeed: Double = 0.0
     var lastCarRxTs: TimeInterval = 0
 
+    // Extended telemetry is optional. The existing car protocol only sends
+    // speed + gyroZ; if a future bridge adds these keys they display live,
+    // otherwise those fields stay honest ("--") while connected.
+    private var lastCarRPM: Double?
+    private var lastCarGear: String?
+    private var lastCarCoolant: Double?
+    private var lastCarVoltage: Double?
+    private var lastCarFuelPer100: Double?
+    private var lastCarFuelPercent: Double?
+    private var lastCarRangeKm: Double?
+
+    // MARK: Lifecycle
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        palette.useLight ? .darkContent : .lightContent
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = palette.background
         buildUI()
 
         locManager.delegate = self
@@ -184,115 +1235,237 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         refreshUI()
     }
 
-    func buildUI() {
-        titleLabel.text = "GPS 中继 \(RelayViewController.relayVersion)"
-        titleLabel.font = .boldSystemFont(ofSize: 22)
-        titleLabel.textColor = .label
-        titleLabel.textAlignment = .left
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let bounds = view.bounds
+        guard bounds.width > 1, bounds.height > 1 else { return }
+        let contentWidth = min(bounds.width, 500.0)
+        let u = contentWidth / 1044.0
+        let offsetX = (bounds.width - contentWidth) / 2.0
+        let safe = view.safeAreaInsets
 
-        statusPill.text = " 启动中… "
-        statusPill.font = .boldSystemFont(ofSize: 13)
-        statusPill.textColor = .white
-        statusPill.textAlignment = .center
-        statusPill.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.85)
-        statusPill.layer.cornerRadius = 13
-        statusPill.clipsToBounds = true
+        // Compact status caption above the card ("模拟数据" / "实时数据").
+        let modeFont = UIFont.systemFont(ofSize: max(10.5, 34.0 * u), weight: .medium)
+        dataModeLabel.font = modeFont
+        let modeHeight = ceil(modeFont.lineHeight)
+        let modeWidth = contentWidth * 0.40
+        let modeCenterX = offsetX + contentWidth * 0.6456
+        dataModeLabel.frame = CGRect(x: modeCenterX - modeWidth / 2.0, y: safe.top + 0.5 * u,
+                                     width: modeWidth, height: modeHeight)
 
-        let head = UIStackView(arrangedSubviews: [titleLabel, UIView(), statusPill])
-        head.axis = .horizontal
-        head.spacing = 12
+        let margin = max(16.0, 52.5 * u)
+        let tabHeight = max(48.0, 106.0 * u)
+        let tabBottom = bounds.height - safe.bottom - max(3.0, 6.0 * u)
+        let tabY = tabBottom - tabHeight
+        let cardX = offsetX + margin
+        let cardW = min(bounds.width - 2.0 * max(12.0, margin), contentWidth - 2.0 * margin)
+        let cardTop = dataModeLabel.frame.maxY + max(3.0, 10.0 * u)
+        let cardBottom = tabY - max(4.0, 12.0 * u)
+        let cardH = max(240.0, cardBottom - cardTop)
 
-        cardView.backgroundColor = UIColor(white: 0.08, alpha: 1.0)
-        cardView.layer.cornerRadius = 18
+        dashboardCard.frame = CGRect(x: cardX, y: cardTop, width: cardW, height: cardH)
+        tabBar.frame = CGRect(x: cardX, y: tabY, width: cardW, height: tabHeight)
+    }
 
-        speedGauge.translatesAutoresizingMaskIntoConstraints = false
-        cardView.addSubview(speedGauge)
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle else { return }
+        guard isViewLoaded else { return }
+        view.backgroundColor = palette.background
+        dataModeLabel.textColor = palette.secondary
+        setNeedsStatusBarAppearanceUpdate()
+        refreshUI()
+    }
 
-        latLonLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 16, weight: .medium)
-        accLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 16, weight: .medium)
-        brgLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 16, weight: .medium)
-        [latLonLabel, accLabel, brgLabel].forEach {
-            $0.textColor = .label
-            $0.textAlignment = .center
-            $0.numberOfLines = 1
+    // MARK: UI construction
+
+    private func buildUI() {
+        dataModeLabel.textAlignment = .center
+        dataModeLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .medium)
+        dataModeLabel.textColor = palette.secondary
+        dataModeLabel.text = "模拟数据"
+        dataModeLabel.accessibilityIdentifier = "dataModeLabel"
+        view.addSubview(dataModeLabel)
+
+        dashboardCard.detailsButton.addTarget(self, action: #selector(showDetails), for: .touchUpInside)
+        view.addSubview(dashboardCard)
+
+        tabBar.selectedIndex = selectedDemoMode.rawValue
+        tabBar.onSelect = { [weak self] index in
+            guard let self = self, let mode = DemoDriveMode(rawValue: index) else { return }
+            self.selectedDemoMode = mode
+            self.refreshUI()
+            if self.isLiveTelemetry(now: Date().timeIntervalSince1970) {
+                self.showToast("当前优先显示车机实时数据；断开后将预览「\(mode.title)」")
+            }
         }
-
-        let dataStack = UIStackView(arrangedSubviews: [UIView(), latLonLabel, accLabel, brgLabel])
-        dataStack.axis = .vertical
-        dataStack.spacing = 10
-        dataStack.translatesAutoresizingMaskIntoConstraints = false
-        cardView.addSubview(dataStack)
-
-        ipCardView.backgroundColor = UIColor(white: 0.08, alpha: 1.0)
-        ipCardView.layer.cornerRadius = 14
-        let ipTitle = UILabel()
-        ipTitle.text = "本机 IP（车机连这个）"
-        ipTitle.font = .systemFont(ofSize: 12)
-        ipTitle.textColor = .secondaryLabel
-        ipTitle.textAlignment = .center
-        localIpLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 24, weight: .bold)
-        localIpLabel.textColor = .systemGreen
-        localIpLabel.textAlignment = .center
-        localIpLabel.text = "获取中…"
-        let ipStack = UIStackView(arrangedSubviews: [ipTitle, localIpLabel])
-        ipStack.axis = .vertical
-        ipStack.spacing = 6
-        ipStack.translatesAutoresizingMaskIntoConstraints = false
-        ipCardView.addSubview(ipStack)
-
-        hintLabel.text = "车机端勾「启用」IP 留空 → 自动发现（需同一 WiFi）"
-        hintLabel.font = .systemFont(ofSize: 12)
-        hintLabel.textColor = .tertiaryLabel
-        hintLabel.textAlignment = .center
-        hintLabel.numberOfLines = 0
-
-        let uploadBtn = UIButton(type: .system)
-        uploadBtn.setTitle("上传文件到车机", for: .normal)
-        uploadBtn.titleLabel?.font = .boldSystemFont(ofSize: 17)
-        uploadBtn.titleLabel?.textColor = .white
-        uploadBtn.backgroundColor = .systemGreen
-        uploadBtn.layer.cornerRadius = 12
-        uploadBtn.contentEdgeInsets = UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
-        uploadBtn.addTarget(self, action: #selector(pickFile), for: .touchUpInside)
+        view.addSubview(tabBar)
 
         uploadProgressLabel = UILabel()
         uploadProgressLabel.font = .systemFont(ofSize: 13)
-        uploadProgressLabel.textColor = .secondaryLabel
+        uploadProgressLabel.textColor = palette.secondary
         uploadProgressLabel.textAlignment = .center
         uploadProgressLabel.text = ""
         uploadProgressLabel.numberOfLines = 0
 
-        let uploadStack = UIStackView(arrangedSubviews: [uploadBtn, uploadProgressLabel])
-        uploadStack.axis = .vertical
-        uploadStack.spacing = 8
-
-        let root = UIStackView(arrangedSubviews: [head, cardView, ipCardView, hintLabel, uploadStack])
-        root.axis = .vertical
-        root.spacing = 16
-        root.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(root)
-
-        NSLayoutConstraint.activate([
-            root.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
-            root.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
-            root.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-            statusPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
-            statusPill.heightAnchor.constraint(equalToConstant: 26),
-            cardView.heightAnchor.constraint(greaterThanOrEqualToConstant: 320),
-            speedGauge.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 10),
-            speedGauge.centerXAnchor.constraint(equalTo: cardView.centerXAnchor),
-            speedGauge.widthAnchor.constraint(equalToConstant: 220),
-            speedGauge.heightAnchor.constraint(equalToConstant: 180),
-            dataStack.topAnchor.constraint(equalTo: speedGauge.bottomAnchor, constant: 8),
-            dataStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
-            dataStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
-            dataStack.bottomAnchor.constraint(lessThanOrEqualTo: cardView.bottomAnchor, constant: -20),
-            ipStack.topAnchor.constraint(equalTo: ipCardView.topAnchor, constant: 16),
-            ipStack.leadingAnchor.constraint(equalTo: ipCardView.leadingAnchor, constant: 16),
-            ipStack.trailingAnchor.constraint(equalTo: ipCardView.trailingAnchor, constant: -16),
-            ipStack.bottomAnchor.constraint(lessThanOrEqualTo: ipCardView.bottomAnchor, constant: -16),
-        ])
+        toastLabel.numberOfLines = 0
+        toastLabel.textAlignment = .center
+        toastLabel.font = UIFont.systemFont(ofSize: 14, weight: .medium)
+        toastLabel.textColor = .white
+        toastLabel.clipsToBounds = true
+        toastLabel.isHidden = true
+        toastLabel.accessibilityIdentifier = "toastLabel"
+        view.addSubview(toastLabel)
     }
+
+    private func showToast(_ message: String) {
+        guard isViewLoaded, !message.isEmpty else { return }
+        toastHideWorkItem?.cancel()
+        toastLabel.layer.removeAllAnimations()
+        toastLabel.text = message
+        toastLabel.backgroundColor = palette.useLight ? dashColor(0x1F353D, alpha: 0.96) : dashColor(0x26343D, alpha: 0.96)
+        let maxWidth = max(120.0, view.bounds.width - 72.0)
+        let textSize = toastLabel.sizeThatFits(CGSize(width: maxWidth - 32.0, height: CGFloat.greatestFiniteMagnitude))
+        let width = min(maxWidth, textSize.width + 32.0)
+        let height = textSize.height + 18.0
+        let anchorY = tabBar.frame.minY > 0 ? tabBar.frame.minY : view.bounds.height - 80.0
+        toastLabel.frame = CGRect(x: view.bounds.midX - width / 2.0, y: max(8.0, anchorY - height - 12.0),
+                                  width: width, height: height)
+        toastLabel.layer.cornerRadius = min(14.0, height / 2.0)
+        toastLabel.alpha = 1.0
+        toastLabel.isHidden = false
+        view.bringSubviewToFront(toastLabel)
+        let work = DispatchWorkItem { [weak self] in
+            UIView.animate(withDuration: 0.25, animations: { self?.toastLabel.alpha = 0.0 },
+                           completion: { _ in self?.toastLabel.isHidden = true })
+        }
+        toastHideWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2, execute: work)
+    }
+
+    private func showUploadMessage(_ message: String) {
+        uploadProgressLabel.text = message
+        showToast(message)
+    }
+
+    // MARK: Details sheet
+
+    @objc private func showDetails() {
+        let alert = UIAlertController(title: "车况详情", message: detailsMessage(), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "上传文件到车机", style: .default) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                self?.pickFile()
+            }
+        })
+        alert.addAction(UIAlertAction(title: "关闭", style: .cancel, handler: nil))
+        present(alert, animated: true, completion: nil)
+    }
+
+    private func detailsMessage() -> String {
+        let now = Date().timeIntervalSince1970
+        let live = isLiveTelemetry(now: now)
+        var lines: [String] = []
+
+        if live {
+            lines.append("OBD：实时连接（车机 TCP 8888）")
+        } else if selectedDemoMode == .offline {
+            lines.append("OBD：已断开（当前为离线预览）")
+        } else if connections.isEmpty {
+            lines.append("OBD：模拟连接 ·「\(selectedDemoMode.title)」预览，等待车机")
+        } else {
+            lines.append("OBD：车机已连接，等待数据 · 当前为「\(selectedDemoMode.title)」预览")
+        }
+        lines.append("中继：\(serverStateText)")
+        lines.append("本机 IP：\(getLocalIp())")
+
+        if let loc = locManager.location, loc.coordinate.latitude != 0 {
+            let heading = loc.course >= 0 ? loc.course : (lastHeading >= 0 ? lastHeading : 0)
+            lines.append(String(format: "GPS：%.5f, %.5f", loc.coordinate.latitude, loc.coordinate.longitude))
+            lines.append(String(format: "精度：±%.1f 米 · 航向：%.0f°%@", loc.horizontalAccuracy, heading, degToDir(heading)))
+        } else {
+            switch locManager.authorizationStatus {
+            case .denied:
+                lines.append("GPS：定位权限被拒，请到系统设置中开启")
+            case .restricted:
+                lines.append("GPS：定位受限")
+            case .notDetermined:
+                lines.append("GPS：尚未授权定位")
+            default:
+                lines.append("GPS：等待定位…")
+            }
+        }
+        if live {
+            let rpmText = lastCarRPM.map { String(format: "%.0f rpm", $0) } ?? "rpm 未上报"
+            lines.append(String(format: "实时车速：%.0f km/h · %@", lastCarSpeed, rpmText))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: Connection state and dashboard refresh
+
+    private func isLiveTelemetry(now: TimeInterval) -> Bool {
+        return !connections.isEmpty && lastCarRxTs > 0 && now - lastCarRxTs < 10.0
+    }
+
+    private func liveSnapshot() -> DashboardSnapshot {
+        let speed = lastCarSpeed.isFinite ? max(0.0, lastCarSpeed) : nil
+        return DashboardSnapshot(speedKmh: speed, rpm: lastCarRPM, gear: lastCarGear,
+                                 coolantC: lastCarCoolant, voltage: lastCarVoltage,
+                                 fuelPer100: lastCarFuelPer100, fuelPercent: lastCarFuelPercent,
+                                 rangeKm: lastCarRangeKm, connectionText: "实时连接", isOnline: true)
+    }
+
+    func refreshUI() {
+        guard isViewLoaded else { return }
+        let currentPalette = palette
+        let now = Date().timeIntervalSince1970
+        let live = isLiveTelemetry(now: now)
+        let snapshot = live ? liveSnapshot() : DemoDriveMode.snapshot(for: selectedDemoMode)
+        dashboardCard.apply(snapshot)
+        view.backgroundColor = currentPalette.background
+        dataModeLabel.textColor = currentPalette.secondary
+
+        let modeText: String
+        if live {
+            modeText = "实时数据"
+        } else if selectedDemoMode == .offline {
+            modeText = "离线预览"
+        } else {
+            modeText = "模拟数据"
+        }
+        if dataModeLabel.text != modeText { dataModeLabel.text = modeText }
+        if tabBar.selectedIndex != selectedDemoMode.rawValue {
+            tabBar.selectedIndex = selectedDemoMode.rawValue
+        }
+    }
+
+    // MARK: Numeric helpers for optional telemetry
+
+    private func numericValue(in json: [String: Any], keys: [String]) -> Double? {
+        for key in keys {
+            if let number = json[key] as? NSNumber {
+                let value = number.doubleValue
+                if value.isFinite { return value }
+            } else if let text = json[key] as? String, let value = Double(text), value.isFinite {
+                return value
+            }
+        }
+        return nil
+    }
+
+    private func gearValue(in json: [String: Any]) -> String? {
+        for key in ["gear", "gearText", "gear_text", "gearLabel", "档位"] {
+            if let text = json[key] as? String {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            } else if let number = json[key] as? NSNumber {
+                return String(format: "%.0f", number.doubleValue)
+            }
+        }
+        return nil
+    }
+
+    // MARK: Local IP
 
     func getLocalIp() -> String {
         var address: String?
@@ -328,46 +1501,54 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         return address ?? "未获取到（检查 WiFi）"
     }
 
+    // MARK: TCP server
+
     func startServer() {
         do {
             listener = try NWListener(using: .tcp, on: 8888)
-            listener?.stateUpdateHandler = { state in
-                if case .ready = state {
-                    self.statusPill.text = " 连接中… "
-                    self.statusPill.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.85)
+            listener?.stateUpdateHandler = { [weak self] state in
+                guard let self = self else { return }
+                switch state {
+                case .ready:
+                    self.serverStateText = "中继就绪（端口 8888）"
+                case .failed(let error):
+                    self.serverStateText = "启动失败：\(error.localizedDescription)"
+                case .cancelled:
+                    self.serverStateText = "中继已停止"
+                default:
+                    break
                 }
-                if case .failed = state {
-                    self.statusPill.text = " 端口占用 "
-                    self.statusPill.backgroundColor = UIColor.systemRed.withAlphaComponent(0.7)
-                }
+                self.refreshUI()
             }
             listener?.newConnectionHandler = { [weak self] conn in
                 self?.handleConnection(conn)
             }
             listener?.start(queue: .main)
         } catch {
-            statusPill.text = " 启动失败 "
+            serverStateText = "启动失败：\(error.localizedDescription)"
+            refreshUI()
         }
     }
 
     func handleConnection(_ conn: NWConnection) {
         connections.append(conn)
-        conn.stateUpdateHandler = { state in
-            if state == .ready {
+        conn.stateUpdateHandler = { [weak self, weak conn] state in
+            guard let self = self, let conn = conn else { return }
+            switch state {
+            case .ready:
                 self.receiveData(on: conn)
-            }
-            if state == .cancelled {
+            case .failed, .cancelled:
                 self.connections.removeAll { $0 === conn }
-            }
-            if case .failed = state {
-                self.connections.removeAll { $0 === conn }
+                self.refreshUI()
+            default:
+                break
             }
         }
         conn.start(queue: .main)
     }
 
     func receiveData(on conn: NWConnection) {
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, isComplete, error in
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, isComplete, _ in
             guard let self = self else { return }
             if let data = data, !data.isEmpty {
                 self.handleMessage(data)
@@ -376,6 +1557,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
                 self.receiveData(on: conn)
             } else {
                 self.connections.removeAll { $0 === conn }
+                self.refreshUI()
             }
         }
     }
@@ -383,28 +1565,40 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     func handleMessage(_ data: Data) {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         lastCarRxTs = Date().timeIntervalSince1970
-        if let speed = json["speed"] as? Double {
-            lastCarSpeed = speed
+        if let speed = numericValue(in: json, keys: ["speed"]) {
+            lastCarSpeed = max(0.0, speed)
         }
+        lastCarRPM = numericValue(in: json, keys: ["rpm", "engineRpm", "engine_rpm"])
+        lastCarGear = gearValue(in: json)
+        lastCarCoolant = numericValue(in: json, keys: ["coolant", "coolantC", "coolantTemp", "coolant_temp", "waterTemp", "water_temp"])
+        lastCarVoltage = numericValue(in: json, keys: ["voltage", "batteryVoltage", "battery_voltage", "battV"])
+        lastCarFuelPer100 = numericValue(in: json, keys: ["fuelRate", "fuelRateL100", "fuelConsumption", "fuel_consumption", "instantFuel"])
+        lastCarFuelPercent = numericValue(in: json, keys: ["fuelLevel", "fuel_level", "fuelPercent", "fuel_percent"])
+        lastCarRangeKm = numericValue(in: json, keys: ["range", "rangeKm", "range_km", "remainingRange"])
+        refreshUI()
+        broadcastPosition()
     }
 
     func pruneDeadConnections() {
         let now = Date().timeIntervalSince1970
         if lastCarRxTs > 0 && now - lastCarRxTs > 10 {
-            for c in connections {
-                c.cancel()
+            for connection in connections {
+                connection.cancel()
             }
             connections.removeAll()
             lastCarRxTs = 0
+            refreshUI()
         }
     }
+
+    // MARK: UDP discovery
 
     func startDiscoveryListener() {
         do {
             let params = NWParameters.udp
             udpListener = try NWListener(using: params, on: 8889)
             udpListener?.newConnectionHandler = { [weak self] conn in
-                conn.stateUpdateHandler = { state in
+                conn.stateUpdateHandler = { [weak self] state in
                     if case .ready = state {
                         self?.receiveDiscovery(conn)
                     }
@@ -432,6 +1626,8 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
         }
     }
 
+    // MARK: GPS broadcast
+
     func broadcastPosition() {
         guard !connections.isEmpty else { return }
         guard let loc = locManager.location, loc.coordinate.latitude != 0 else { return }
@@ -457,12 +1653,8 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        if let l = locations.last {
-            latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
-            accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
-            let displayBrg = l.course >= 0 ? l.course : (lastHeading >= 0 ? lastHeading : 0)
-            brgLabel.text = String(format: "航向 %.0f°%@", displayBrg, degToDir(displayBrg))
-        }
+        // The dashboard is refreshed by the 0.5 s timer; this callback keeps
+        // the latest CLLocation hot for the relay and the details sheet.
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
@@ -475,49 +1667,27 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        if let cle = error as? CLError, cle.code == .denied {
-            latLonLabel.text = "定位权限被拒——去设置开启"
-            accLabel.text = "设置 → 隐私 → 定位"
-            brgLabel.text = "授权「使用期间」"
-        }
-    }
-
-    func refreshUI() {
-        let loc = locManager.location
-        speedGauge.speed = lastCarSpeed
-        if let l = loc, l.coordinate.latitude != 0 {
-            latLonLabel.text = String(format: "%.5f°N  %.5f°E", l.coordinate.latitude, l.coordinate.longitude)
-            accLabel.text = String(format: "精度 %.1f米", l.horizontalAccuracy)
-            let displayBrg2 = l.course >= 0 ? l.course : (lastHeading >= 0 ? lastHeading : 0)
-            brgLabel.text = String(format: "航向 %.0f°%@", displayBrg2, degToDir(displayBrg2))
-        } else {
-            latLonLabel.text = "GPS 等待定位…"
-            accLabel.text = "精度 --"
-            brgLabel.text = "航向 --"
-            if lastHeading >= 0 {
-                brgLabel.text = String(format: "航向 %.0f°%@", lastHeading, degToDir(lastHeading))
-            }
-        }
-        if connections.isEmpty {
-            statusPill.text = " 连接中… "
-            statusPill.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.85)
-        } else {
-            statusPill.text = " 已连接车机 "
-            statusPill.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.85)
-        }
-        localIpLabel.text = getLocalIp()
+        // Permission state is surfaced in the details sheet.
     }
 
     func degToDir(_ deg: Double) -> String {
         let dirs = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"]
         let idx = Int((deg + 22.5) / 45.0) % 8
-        return dirs[idx]
+        return dirs[(idx + dirs.count) % dirs.count]
     }
 
+    // MARK: File upload to head unit
+
     @objc func pickFile() {
+        guard !connections.isEmpty else {
+            showToast("未连接车机，无法上传")
+            return
+        }
         filePicker = UIDocumentPickerViewController(documentTypes: ["public.data"], in: .import)
         filePicker?.delegate = self
-        present(filePicker!, animated: true)
+        if let picker = filePicker {
+            present(picker, animated: true)
+        }
     }
 }
 
@@ -529,39 +1699,47 @@ extension RelayViewController: UIDocumentPickerDelegate {
 
     func uploadFile(_ url: URL) {
         guard !connections.isEmpty else {
-            uploadProgressLabel.text = "未连接车机，无法上传"
+            showUploadMessage("未连接车机，无法上传")
             return
         }
-        uploadProgressLabel.text = "读取文件…"
+        showUploadMessage("读取文件…")
         guard let data = try? Data(contentsOf: url) else {
-            uploadProgressLabel.text = "读取文件失败"
+            showUploadMessage("读取文件失败")
             return
         }
         let fileName = url.lastPathComponent
         let fileSize = data.count
-        uploadProgressLabel.text = "上传中：\(fileName) (\(fileSize) 字节)…"
+        showUploadMessage("上传中：\(fileName)（\(fileSize) 字节）…")
         let chunkSize = 4 * 1024 * 1024
         let base64 = data.base64EncodedString()
         let totalChunks = (base64.count + chunkSize - 1) / chunkSize
         let header = "FILE:\(fileName):\(fileSize):\(base64.count)\n"
-        let headerData = header.data(using: .utf8)!
-        let conn = connections.first!
-        conn.send(content: headerData, completion: .contentProcessed { _ in
-            self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks, currentChunk: 0, conn: conn)
+        guard let headerData = header.data(using: .utf8), let conn = connections.first else {
+            showUploadMessage("未连接车机，无法上传")
+            return
+        }
+        conn.send(content: headerData, completion: .contentProcessed { [weak self] _ in
+            self?.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks,
+                             currentChunk: 0, conn: conn)
         })
     }
 
     func sendChunks(base64: String, chunkSize: Int, totalChunks: Int, currentChunk: Int, conn: NWConnection) {
         guard currentChunk < totalChunks else {
-            uploadProgressLabel.text = "✓ 上传完成 → 车机 /sdcard/WirelessTransmission/"
+            showUploadMessage("✓ 上传完成 → 车机 /sdcard/WirelessTransmission/")
             return
         }
         let start = currentChunk * chunkSize
         let end = min(start + chunkSize, base64.count)
         let chunk = String(base64[base64.index(base64.startIndex, offsetBy: start)..<base64.index(base64.startIndex, offsetBy: end)])
-        conn.send(content: chunk.data(using: .utf8)!, completion: .contentProcessed { _ in
-            self.uploadProgressLabel.text = "上传中：\(currentChunk + 1)/\(totalChunks) 批…"
-            self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks, currentChunk: currentChunk + 1, conn: conn)
+        guard let payload = chunk.data(using: .utf8) else {
+            showUploadMessage("上传失败：数据编码错误")
+            return
+        }
+        conn.send(content: payload, completion: .contentProcessed { [weak self] _ in
+            self?.showUploadMessage("上传中：\(currentChunk + 1)/\(totalChunks) 批…")
+            self?.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks,
+                             currentChunk: currentChunk + 1, conn: conn)
         })
     }
 }

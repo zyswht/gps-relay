@@ -267,7 +267,7 @@ class RelayViewController: UIViewController, CLLocationManagerDelegate {
             statusPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
             statusPill.heightAnchor.constraint(equalToConstant: 26),
             cardView.heightAnchor.constraint(greaterThanOrEqualToConstant: 320),
-            speedGauge.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 10),
+            speedGauge.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 10),\n            speedGauge.widthAnchor.constraint(equalToConstant: 220),\n            speedGauge.heightAnchor.constraint(equalToConstant: 180),
             speedGauge.centerXAnchor.constraint(equalTo: cardView.centerXAnchor),
             dataStack.topAnchor.constraint(equalTo: speedGauge.bottomAnchor, constant: 8),
             dataStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),

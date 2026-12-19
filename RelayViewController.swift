@@ -127,6 +127,7 @@ fileprivate struct DashboardSnapshot: Equatable {
     var rpm: Double?
     var gear: String?
     var fuelPercent: Double?
+    var fuelPercentEstimated: Bool
     var rangeKm: Double?
     var batteryVoltage: Double?
     var gpsAccuracyMeters: Double?
@@ -146,7 +147,7 @@ fileprivate struct DashboardSnapshot: Equatable {
     /// stays empty instead of showing invented numbers.
     static func standby() -> DashboardSnapshot {
         DashboardSnapshot(speedKmh: nil, rpm: nil, gear: nil,
-                          fuelPercent: nil, rangeKm: nil, batteryVoltage: nil,
+                          fuelPercent: nil, fuelPercentEstimated: false, rangeKm: nil, batteryVoltage: nil,
                           gpsAccuracyMeters: nil, headingDegrees: nil,
                           gpsLatitude: nil, gpsLongitude: nil,
                           portText: RelayViewController.relayPortText, localIPText: "",
@@ -229,7 +230,10 @@ final class SpeedGaugeView: UIView {
     private var rpmAnimationFrom: Double = 0
     private var rpmAnimationStartedAt: TimeInterval = 0
     private var rpmAnimationTimer: Timer?
-    private let rpmAnimationDuration: TimeInterval = 0.32
+    // The gauge is a full Core Graphics redraw (~160 ticks). 60 fps here burns
+    // far too much CPU for a small needle move, so animate at ~18 fps over
+    // 0.27 s: about five frames per one-second telemetry update.
+    private let rpmAnimationDuration: TimeInterval = 0.27
     /// Outer radius in points. Set by the dashboard during layout.
     var radius: CGFloat = 0 {
         didSet { if oldValue != radius { setNeedsDisplay() } }
@@ -286,9 +290,10 @@ final class SpeedGaugeView: UIView {
 
     private func startRPMAnimation() {
         guard rpmAnimationTimer == nil else { return }
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0 / 18.0, repeats: true) { [weak self] _ in
             self?.advanceRPMAnimation()
         }
+        timer.tolerance = 0.006
         RunLoop.main.add(timer, forMode: .common)
         rpmAnimationTimer = timer
     }
@@ -317,6 +322,14 @@ final class SpeedGaugeView: UIView {
 
     deinit {
         rpmAnimationTimer?.invalidate()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            stopRPMAnimation()
+            displayedRPM = targetRPM
+        }
     }
 
     private func updateAccessibility() {
@@ -1060,7 +1073,10 @@ final class DashboardCardView: UIView {
         // 62 % — large white number, smaller muted percent sign.
         let percentString: String
         if let percent = snapshot.fuelPercent, percent.isFinite {
-            percentString = formatted(max(0.0, min(100.0, percent)), decimals: 0)
+            let number = formatted(max(0.0, min(100.0, percent)), decimals: 0)
+            // "≈" tells the user this is the range-derived fuel estimate, not a
+            // measured level. Real fuel data is shown without the prefix.
+            percentString = snapshot.fuelPercentEstimated ? "≈\(number)" : number
         } else {
             percentString = "--"
         }
@@ -1778,7 +1794,7 @@ final class ResumableFileUploader {
 // MARK: - Relay view controller
 
 final class RelayViewController: UIViewController, CLLocationManagerDelegate {
-    static let relayVersion = "v2.30"
+    static let relayVersion = "v2.31"
     static let relayTCPPort: NWEndpoint.Port = 8888
     static let relayPortText = "8888"
 
@@ -1820,6 +1836,7 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     private var lastCarRPM: Double?
     private var lastCarGear: String?
     private var lastCarFuelPercent: Double?
+    private var lastCarFuelEstimated: Bool = false
     private var lastCarRangeKm: Double?
     private var lastCarVoltage: Double?
 
@@ -1993,7 +2010,8 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         // v2.29: bridge supplies live rpm / gear / range / voltage. Keep them
         // optional so an unavailable channel is displayed as unknown, not zero.
         return DashboardSnapshot(speedKmh: speed, rpm: lastCarRPM, gear: lastCarGear,
-                                 fuelPercent: lastCarFuelPercent, rangeKm: lastCarRangeKm,
+                                 fuelPercent: lastCarFuelPercent, fuelPercentEstimated: lastCarFuelEstimated,
+                                 rangeKm: lastCarRangeKm,
                                  batteryVoltage: lastCarVoltage,
                                  gpsAccuracyMeters: currentGPSAccuracy(),
                                  headingDegrees: currentHeading(),
@@ -2186,6 +2204,13 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         lastCarRPM = numericValue(in: json, keys: ["rpm", "engineRpm", "engine_rpm"])
         lastCarGear = gearValue(in: json)
         lastCarFuelPercent = numericValue(in: json, keys: ["fuelLevel", "fuel_level", "fuelPercent", "fuel_percent"])
+        if let estimated = json["fuelEstimated"] as? Bool {
+            lastCarFuelEstimated = estimated
+        } else if let number = json["fuelEstimated"] as? NSNumber {
+            lastCarFuelEstimated = number.boolValue
+        } else {
+            lastCarFuelEstimated = false
+        }
         lastCarRangeKm = numericValue(in: json, keys: ["range", "rangeKm", "range_km", "remainingRange"])
         lastCarVoltage = numericValue(in: json, keys: ["voltage", "batteryVoltage", "battery_voltage", "carVoltage"])
         if let carIP = json["carIp"] as? String, !carIP.isEmpty {

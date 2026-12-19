@@ -2,6 +2,7 @@ import UIKit
 import CoreLocation
 import Network
 import MobileCoreServices
+import CryptoKit
 
 // MARK: - Design tokens
 // All measurements inside the gauge are expressed against the 398 px outer
@@ -1232,10 +1233,441 @@ final class ModeTabBar: UIView {
     }
 }
 
+// MARK: - Resumable binary file uploader
+
+/// Moves large files over a dedicated TCP port using raw binary frames instead
+/// of Base64 on the telemetry socket. Every 512 KiB frame carries its absolute
+/// offset and CRC32. The car writes a frame only after its CRC matches, then
+/// replies with the confirmed offset. Reconnecting sends the offer again and
+/// resumes at the receiver's persisted partial-file length. A whole-file
+/// SHA-256 is checked by both sides before success is reported.
+final class ResumableFileUploader {
+    static let carFilePort: UInt16 = 8892
+    private static let frameMagic: UInt32 = 0x47504631  // "GPF1"
+    // 512 KiB frames measured fastest on the real car WiFi link while still
+    // giving fine-grained resume points and low CRC retransmission cost.
+    private static let defaultChunkSize = 512 * 1024
+
+    private let queue = DispatchQueue(label: "com.hait.gpsrelay.file-upload", qos: .userInitiated)
+    private var finished = true
+    private var onProgress: ((String, Double) -> Void)?
+    private var onFinished: ((Bool, String) -> Void)?
+
+    private var sourceURL: URL?
+    private var scopedAccess = false
+    private var fileHandle: FileHandle?
+    private var fileName = ""
+    private var fileSize: UInt64 = 0
+    private var fullSHA256 = ""
+    private var chunkSize = ResumableFileUploader.defaultChunkSize
+    private var carHost = ""
+
+    private var connection: NWConnection?
+    private var lineBuffer = Data()
+    private var offset: UInt64 = 0
+    private var lastSentOffset: UInt64 = 0
+    private var lastSentLength = 0
+    private var awaitingAck = false
+    private var watchdogGeneration = 0
+    private var reconnectAttempts = 0
+    private var crcRetryCount = 0
+    private var isReady = false
+    private var startedAt = Date()
+    private var lastReportAt = Date.distantPast
+
+    private static let crcTable: [UInt32] = (0..<256).map { index in
+        var value = UInt32(index)
+        for _ in 0..<8 {
+            value = (value & 1) != 0 ? (0xEDB88320 ^ (value >> 1)) : (value >> 1)
+        }
+        return value
+    }
+
+    private static func crc32(_ data: Data) -> UInt32 {
+        var checksum: UInt32 = 0xFFFFFFFF
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            for byte in raw.bindMemory(to: UInt8.self) {
+                checksum = crcTable[Int((checksum ^ UInt32(byte)) & 0xFF)] ^ (checksum >> 8)
+            }
+        }
+        return checksum ^ 0xFFFFFFFF
+    }
+
+    private static func appendUInt32(_ value: UInt32, to data: inout Data) {
+        var big = value.bigEndian
+        Swift.withUnsafeBytes(of: &big) { data.append(contentsOf: $0) }
+    }
+
+    private static func appendUInt64(_ value: UInt64, to data: inout Data) {
+        var big = value.bigEndian
+        Swift.withUnsafeBytes(of: &big) { data.append(contentsOf: $0) }
+    }
+
+    private static func safeName(_ raw: String) -> String {
+        let cleaned = raw.components(separatedBy: CharacterSet(charactersIn: ":\r\n/\\"))
+            .filter { !$0.isEmpty }.joined(separator: "_")
+        if cleaned.isEmpty || cleaned == "." || cleaned == ".." { return "upload.bin" }
+        return cleaned
+    }
+
+    /// Called on the main thread. Deliveries of progress/finish also happen on
+    /// the main thread; all socket/file state stays on the private serial queue.
+    func start(url: URL, carHost: String, onProgress: @escaping (String, Double) -> Void,
+               onFinished: @escaping (Bool, String) -> Void) {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.begin(url: url, carHost: carHost, onProgress: onProgress, onFinished: onFinished)
+        }
+    }
+
+    private func begin(url: URL, carHost: String, onProgress: @escaping (String, Double) -> Void,
+                       onFinished: @escaping (Bool, String) -> Void) {
+        finished = false
+        self.sourceURL = url
+        self.carHost = carHost
+        self.onProgress = onProgress
+        self.onFinished = onFinished
+        fileName = ResumableFileUploader.safeName(url.lastPathComponent)
+        chunkSize = ResumableFileUploader.defaultChunkSize
+        fileSize = 0
+        fullSHA256 = ""
+        offset = 0
+        awaitingAck = false
+        reconnectAttempts = 0
+        crcRetryCount = 0
+        watchdogGeneration += 1
+        scopedAccess = url.startAccessingSecurityScopedResource()
+
+        do {
+            let values = try url.resourceValues(forKeys: [.fileSizeKey])
+            guard let size = values.fileSize, size >= 0 else { throw NSError(domain: "GPSRelayFile", code: 1, userInfo: nil) }
+            fileSize = UInt64(size)
+            let handle = try FileHandle(forReadingFrom: url)
+            fileHandle = handle
+
+            // Pass 1: whole-file SHA-256, streamed in 1 MiB pieces.
+            report("正在校验文件… 0%", 0.0, force: true)
+            var hasher = SHA256()
+            var hashedBytes: UInt64 = 0
+            while true {
+                guard let piece = try handle.read(upToCount: 1024 * 1024), !piece.isEmpty else { break }
+                hasher.update(data: piece)
+                hashedBytes += UInt64(piece.count)
+                let fraction = fileSize > 0 ? Double(hashedBytes) / Double(fileSize) : 1.0
+                report("正在校验文件… \(Int(fraction * 100))%", fraction * 0.04)
+            }
+            guard hashedBytes == fileSize else {
+                finish(false, "读取文件失败：文件大小发生变化")
+                return
+            }
+            fullSHA256 = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+            try handle.seek(toOffset: 0)
+            startedAt = Date()
+            report("正在连接车机文件通道…", 0.04, force: true)
+            openConnection()
+        } catch {
+            finish(false, "读取文件失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func report(_ message: String, _ fraction: Double, force: Bool = false) {
+        let now = Date()
+        if !force && now.timeIntervalSince(lastReportAt) < 0.25 { return }
+        lastReportAt = now
+        let progress = onProgress
+        DispatchQueue.main.async { progress?(message, fraction) }
+    }
+
+    private func armWatchdog(_ seconds: TimeInterval, reason: String) {
+        watchdogGeneration += 1
+        let token = watchdogGeneration
+        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self = self, !self.finished, self.watchdogGeneration == token else { return }
+            self.transientFailure(reason)
+        }
+    }
+
+    private func invalidateWatchdog() {
+        watchdogGeneration += 1
+    }
+
+    private func openConnection() {
+        guard !finished, fileHandle != nil else { return }
+        teardownConnection()
+        lineBuffer.removeAll(keepingCapacity: true)
+        isReady = false
+        awaitingAck = false
+        guard let port = NWEndpoint.Port(rawValue: ResumableFileUploader.carFilePort) else {
+            finish(false, "上传失败：文件通道端口无效")
+            return
+        }
+        let conn = NWConnection(host: NWEndpoint.Host(carHost), port: port, using: .tcp)
+        connection = conn
+        conn.stateUpdateHandler = { [weak self, weak conn] state in
+            guard let self = self, let conn = conn, self.connection === conn else { return }
+            switch state {
+            case .ready:
+                self.isReady = true
+                self.invalidateWatchdog()
+                self.report("已连接车机文件通道…", 0.04, force: true)
+                self.receiveControl(on: conn)
+                self.sendOffer(on: conn)
+                self.armWatchdog(30.0, reason: "等待车机响应超时")
+            case .failed(let error):
+                self.transientFailure("连接失败：\(error.localizedDescription)")
+            case .waiting:
+                self.transientFailure("等待车机文件通道")
+            default:
+                break
+            }
+        }
+        conn.start(queue: queue)
+        armWatchdog(8.0, reason: "连接车机文件通道超时")
+    }
+
+    private func teardownConnection() {
+        invalidateWatchdog()
+        awaitingAck = false
+        isReady = false
+        connection?.stateUpdateHandler = nil
+        connection?.cancel()
+        connection = nil
+    }
+
+    private func sendOffer(on conn: NWConnection) {
+        let offer: [String: Any] = [
+            "cmd": "offer",
+            "name": fileName,
+            "size": NSNumber(value: fileSize),
+            "sha256": fullSHA256,
+            "chunk": chunkSize
+        ]
+        guard var payload = try? JSONSerialization.data(withJSONObject: offer) else {
+            finish(false, "上传失败：无法创建文件请求")
+            return
+        }
+        payload.append(0x0A)
+        conn.send(content: payload, completion: .contentProcessed { [weak self] error in
+            guard let self = self, self.connection === conn else { return }
+            if let error = error { self.transientFailure("发送文件请求失败：\(error.localizedDescription)") }
+        })
+    }
+
+    private func receiveControl(on conn: NWConnection) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
+            guard let self = self, self.connection === conn else { return }
+            if let data = data, !data.isEmpty {
+                self.lineBuffer.append(data)
+                self.processControlLines(on: conn)
+            }
+            guard !self.finished, self.connection === conn else { return }
+            if let error = error {
+                self.transientFailure("文件通道中断：\(error.localizedDescription)")
+            } else if isComplete {
+                self.transientFailure("车机关闭了文件通道")
+            } else {
+                self.receiveControl(on: conn)
+            }
+        }
+    }
+
+    private func processControlLines(on conn: NWConnection) {
+        let newline = Data([0x0A])
+        while !finished, connection === conn, let range = lineBuffer.range(of: newline) {
+            let line = lineBuffer.subdata(in: lineBuffer.startIndex..<range.lowerBound)
+            lineBuffer.removeSubrange(lineBuffer.startIndex...range.lowerBound)
+            guard !line.isEmpty,
+                  let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+            handleControl(json, on: conn)
+        }
+    }
+
+    private func uint64(_ value: Any?) -> UInt64? {
+        if let number = value as? NSNumber { return number.uint64Value }
+        if let text = value as? String { return UInt64(text) }
+        return nil
+    }
+
+    private func handleControl(_ json: [String: Any], on conn: NWConnection) {
+        let command = (json["cmd"] as? String) ?? ""
+        switch command {
+        case "resume":
+            guard let resumeOffset = uint64(json["offset"]), resumeOffset <= fileSize,
+                  resumeOffset % UInt64(chunkSize) == 0 else {
+                finish(false, "上传失败：车机返回的续传位置无效")
+                return
+            }
+            invalidateWatchdog()
+            awaitingAck = false
+            offset = resumeOffset
+            reconnectAttempts = 0
+            crcRetryCount = 0
+            if offset >= fileSize {
+                // Empty file or a previously completed partial waiting only for
+                // the receiver's final hash/rename confirmation.
+                report("车机正在校验文件…", 1.0, force: true)
+                awaitingAck = true
+                armWatchdog(60.0, reason: "等待车机完成校验超时")
+            } else {
+                reportProgress(force: true, resumed: resumeOffset > 0)
+                sendNextChunk(on: conn)
+            }
+
+        case "ack":
+            guard awaitingAck, let ackOffset = uint64(json["offset"]),
+                  ackOffset == lastSentOffset + UInt64(lastSentLength), ackOffset <= fileSize else {
+                return
+            }
+            invalidateWatchdog()
+            awaitingAck = false
+            offset = ackOffset
+            crcRetryCount = 0
+            reconnectAttempts = 0
+            reportProgress(force: false, resumed: false)
+            if offset >= fileSize {
+                report("已全部发送，车机正在校验…", 1.0, force: true)
+                awaitingAck = true
+                armWatchdog(60.0, reason: "等待车机完成校验超时")
+            } else {
+                sendNextChunk(on: conn)
+            }
+
+        case "nack":
+            guard awaitingAck else { return }
+            invalidateWatchdog()
+            awaitingAck = false
+            crcRetryCount += 1
+            if crcRetryCount > 8 {
+                finish(false, "上传失败：同一数据块多次校验失败，请检查 WiFi 后重试（支持断点续传）")
+                return
+            }
+            report("数据块校验未通过，正在重发…", progressFraction, force: true)
+            sendNextChunk(on: conn)
+
+        case "done":
+            let ok = (json["ok"] as? Bool) ?? false
+            let savedBytes = uint64(json["savedBytes"]) ?? 0
+            let savedName = (json["name"] as? String) ?? ""
+            let savedSHA = ((json["sha256"] as? String) ?? "").lowercased()
+            let valid = ok && savedBytes == fileSize && savedName == fileName && savedSHA == fullSHA256
+            if valid {
+                let elapsed = max(Date().timeIntervalSince(startedAt), 0.001)
+                let megabytes = Double(fileSize) / (1024.0 * 1024.0)
+                let speed = megabytes / elapsed
+                finish(true, String(format: "✓ 上传完成：车机已校验并保存 %@（%llu 字节，%.1f MB/s）",
+                                    fileName, fileSize, speed))
+            } else {
+                finish(false, "上传校验失败：车机返回的文件信息与源文件不一致")
+            }
+
+        case "error":
+            let code = (json["code"] as? String) ?? "unknown"
+            if code == "checksum_mismatch" {
+                finish(false, "上传失败：整文件 SHA-256 校验不一致，车机已清除临时文件，请重新上传")
+            } else {
+                finish(false, "上传失败：车机保存失败（\(code)）")
+            }
+
+        default:
+            break
+        }
+    }
+
+    private var progressFraction: Double {
+        return fileSize > 0 ? Double(offset) / Double(fileSize) : 0.0
+    }
+
+    private func reportProgress(force: Bool, resumed: Bool) {
+        let percent = Int(progressFraction * 100.0)
+        let elapsed = max(Date().timeIntervalSince(startedAt), 0.001)
+        let megabytes = Double(offset) / (1024.0 * 1024.0)
+        let speed = megabytes / elapsed
+        let prefix = resumed ? "断点续传中" : "上传中"
+        let text = String(format: "%@：%@ %d%% · %.1f MB/s · 支持断点续传", prefix, fileName, percent, speed)
+        report(text, 0.04 + progressFraction * 0.96, force: force)
+    }
+
+    private func sendNextChunk(on conn: NWConnection) {
+        guard !finished, connection === conn, let handle = fileHandle else { return }
+        guard offset < fileSize else {
+            awaitingAck = true
+            report("已全部发送，车机正在校验…", 1.0, force: true)
+            armWatchdog(60.0, reason: "等待车机完成校验超时")
+            return
+        }
+        let remaining = fileSize - offset
+        let length = Int(min(UInt64(chunkSize), remaining))
+        do {
+            try handle.seek(toOffset: offset)
+            var payload = Data(capacity: length)
+            while payload.count < length {
+                guard let piece = try handle.read(upToCount: length - payload.count), !piece.isEmpty else { break }
+                payload.append(piece)
+            }
+            guard payload.count == length else {
+                finish(false, "读取文件失败：数据长度不足")
+                return
+            }
+            let checksum = ResumableFileUploader.crc32(payload)
+            var frame = Data(capacity: 20 + length)
+            ResumableFileUploader.appendUInt32(ResumableFileUploader.frameMagic, to: &frame)
+            ResumableFileUploader.appendUInt64(offset, to: &frame)
+            ResumableFileUploader.appendUInt32(UInt32(length), to: &frame)
+            ResumableFileUploader.appendUInt32(checksum, to: &frame)
+            frame.append(payload)
+
+            lastSentOffset = offset
+            lastSentLength = length
+            awaitingAck = true
+            armWatchdog(45.0, reason: "等待车机确认数据块超时")
+            conn.send(content: frame, completion: .contentProcessed { [weak self] error in
+                guard let self = self, self.connection === conn else { return }
+                if let error = error {
+                    self.transientFailure("发送数据失败：\(error.localizedDescription)")
+                }
+            })
+        } catch {
+            finish(false, "读取文件失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func transientFailure(_ reason: String) {
+        guard !finished else { return }
+        teardownConnection()
+        reconnectAttempts += 1
+        if reconnectAttempts > 6 {
+            finish(false, "上传中断：\(reason)。车机已保留临时文件，重新点击上传可从断点继续")
+            return
+        }
+        let percent = Int(progressFraction * 100.0)
+        report("连接中断，正在自动续传…（\(percent)% 已确认，第 \(reconnectAttempts) 次重连）", progressFraction, force: true)
+        queue.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self = self, !self.finished else { return }
+            self.openConnection()
+        }
+    }
+
+    private func finish(_ success: Bool, _ message: String) {
+        guard !finished else { return }
+        finished = true
+        teardownConnection()
+        if let handle = fileHandle { try? handle.close() }
+        fileHandle = nil
+        if scopedAccess, let url = sourceURL {
+            url.stopAccessingSecurityScopedResource()
+        }
+        scopedAccess = false
+        let callback = onFinished
+        onFinished = nil
+        onProgress = nil
+        DispatchQueue.main.async { callback?(success, message) }
+    }
+}
+
 // MARK: - Relay view controller
 
 final class RelayViewController: UIViewController, CLLocationManagerDelegate {
-    static let relayVersion = "v2.26"
+    static let relayVersion = "v2.27"
     static let relayTCPPort: NWEndpoint.Port = 8888
     static let relayPortText = "8888"
 
@@ -1246,14 +1678,11 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     private var selectedDemoMode: DemoDriveMode = .cruise
     private var toastHideWorkItem: DispatchWorkItem?
     private var serverStateText = "启动中…"
-    // Reliable file upload state. The relay pauses phone->car heartbeats while
-    // a file is in flight and only reports success after the car acknowledges
-    // that the final file is on disk with the expected byte count.
-    private var isUploadingFile = false
-    private var pendingUploadName = ""
-    private var pendingUploadExpectedSize = 0
-    private var pendingUploadConnection: NWConnection?
-    private var uploadAckTimeout: DispatchWorkItem?
+    // Resumable file upload uses its own binary TCP port, so the GPS relay
+    // socket keeps flowing while a large file is transferred.
+    private let fileUploader = ResumableFileUploader()
+    private var isFileUploadActive = false
+    private var lastCarIP: String?
     private var carReceiveBuffers: [ObjectIdentifier: Data] = [:]
 
     private var palette: DashboardPalette { DashboardPalette(traitCollection) }
@@ -1589,9 +2018,6 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
             case .failed, .cancelled:
                 self.connections.removeAll { $0 === conn }
                 self.carReceiveBuffers.removeValue(forKey: ObjectIdentifier(conn))
-                if self.pendingUploadConnection === conn {
-                    self.finishFileUpload(success: false, message: "上传失败：车机连接已断开")
-                }
                 self.refreshUI()
             default:
                 break
@@ -1611,16 +2037,13 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
             } else {
                 self.connections.removeAll { $0 === conn }
                 self.carReceiveBuffers.removeValue(forKey: ObjectIdentifier(conn))
-                if self.pendingUploadConnection === conn {
-                    self.finishFileUpload(success: false, message: "上传失败：车机连接已断开")
-                }
                 self.refreshUI()
             }
         }
     }
 
-    /// The car sends newline-delimited JSON. Buffer until '\n' so ACKs and
-    /// regular telemetry can never be lost when TCP coalesces or splits them.
+    /// The car sends newline-delimited JSON. Buffer until '\n' so telemetry can
+    /// never be lost when TCP coalesces or splits messages.
     private func consumeCarData(_ data: Data, from conn: NWConnection) {
         let key = ObjectIdentifier(conn)
         var buffer = carReceiveBuffers[key] ?? Data()
@@ -1631,11 +2054,7 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
             buffer.removeSubrange(buffer.startIndex...range.lowerBound)
             guard !line.isEmpty,
                   let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-            if json["fileAck"] != nil {
-                handleFileAck(json)
-            } else {
-                handleMessage(json)
-            }
+            handleMessage(json)
         }
         carReceiveBuffers[key] = buffer
     }
@@ -1649,8 +2068,11 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         lastCarGear = gearValue(in: json)
         lastCarFuelPercent = numericValue(in: json, keys: ["fuelLevel", "fuel_level", "fuelPercent", "fuel_percent"])
         lastCarRangeKm = numericValue(in: json, keys: ["range", "rangeKm", "range_km", "remainingRange"])
+        if let carIP = json["carIp"] as? String, !carIP.isEmpty {
+            lastCarIP = carIP
+        }
         refreshUI()
-        if !isUploadingFile { broadcastPosition() }
+        broadcastPosition()
     }
 
     func pruneDeadConnections() {
@@ -1704,9 +2126,6 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     // MARK: GPS broadcast
 
     func broadcastPosition() {
-        // Keep the TCP stream pure during a file transfer: the receiver reads
-        // the base64 payload as one contiguous run until its declared length.
-        guard !isUploadingFile else { return }
         guard !connections.isEmpty else { return }
         guard let loc = locManager.location, loc.coordinate.latitude != 0 else { return }
 
@@ -1752,15 +2171,19 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         return dashDirectionName(deg)
     }
 
-    // MARK: File upload to head unit
+    // MARK: File upload to head unit (resumable binary channel)
 
     @objc func pickFile() {
-        guard !isUploadingFile else {
+        guard !isFileUploadActive else {
             showToast("正在上传文件，请稍候…")
             return
         }
         guard !connections.isEmpty else {
             showToast("未连接车机，无法上传")
+            return
+        }
+        guard let host = lastCarIP, !host.isEmpty else {
+            showToast("车机端未上报文件通道地址，请把车机端升级到最新版")
             return
         }
         filePicker = UIDocumentPickerViewController(documentTypes: ["public.data"], in: .import)
@@ -1777,8 +2200,8 @@ extension RelayViewController: UIDocumentPickerDelegate {
         uploadFile(url)
     }
 
-    func uploadFile(_ url: URL) {
-        guard !isUploadingFile else {
+    private func uploadFile(_ url: URL) {
+        guard !isFileUploadActive else {
             showUploadMessage("正在上传文件，请稍候…")
             return
         }
@@ -1786,116 +2209,17 @@ extension RelayViewController: UIDocumentPickerDelegate {
             showUploadMessage("未连接车机，无法上传")
             return
         }
-        guard let conn = connections.first else {
-            showUploadMessage("未连接车机，无法上传")
+        guard let host = lastCarIP, !host.isEmpty else {
+            showUploadMessage("上传失败：车机端未上报文件通道地址，请升级车机端")
             return
         }
-        showUploadMessage("读取文件…")
-        let scopedAccess = url.startAccessingSecurityScopedResource()
-        defer { if scopedAccess { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else {
-            showUploadMessage("读取文件失败")
-            return
-        }
-        // ':' is the header separator; control characters would break framing.
-        let cleanedName = url.lastPathComponent.components(separatedBy: CharacterSet(charactersIn: ":\r\n/\\"))
-            .filter { !$0.isEmpty }.joined(separator: "_")
-        let fileName = cleanedName.isEmpty ? "upload.bin" : cleanedName
-        let fileSize = data.count
-        let base64 = data.base64EncodedString()
-        let chunkSize = 4 * 1024 * 1024
-        let totalChunks = (base64.count + chunkSize - 1) / chunkSize
-        let header = "FILE:\(fileName):\(fileSize):\(base64.count)\n"
-        guard let headerData = header.data(using: .utf8) else {
-            showUploadMessage("上传失败：文件名编码错误")
-            return
-        }
-
-        // Lock the stream before the first byte. From here until the ACK (or
-        // failure) broadcastPosition() will not interleave JSON into base64.
-        uploadAckTimeout?.cancel()
-        uploadAckTimeout = nil
-        pendingUploadName = fileName
-        pendingUploadExpectedSize = fileSize
-        pendingUploadConnection = conn
-        isUploadingFile = true
-        showUploadMessage("上传中：\(fileName)（\(fileSize) 字节）…")
-
-        conn.send(content: headerData, completion: .contentProcessed { [weak self] error in
+        isFileUploadActive = true
+        fileUploader.start(url: url, carHost: host, onProgress: { [weak self] message, _ in
+            self?.showUploadMessage(message)
+        }, onFinished: { [weak self] _, message in
             guard let self = self else { return }
-            if let error = error {
-                self.finishFileUpload(success: false, message: "上传失败：\(error.localizedDescription)")
-                return
-            }
-            self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks,
-                            currentChunk: 0, conn: conn)
+            self.isFileUploadActive = false
+            self.showUploadMessage(message)
         })
-    }
-
-    func sendChunks(base64: String, chunkSize: Int, totalChunks: Int, currentChunk: Int, conn: NWConnection) {
-        guard isUploadingFile else { return }
-        guard currentChunk < totalChunks else {
-            showUploadMessage("发送完毕，等待车机保存确认…")
-            waitForFileAck()
-            return
-        }
-        let start = currentChunk * chunkSize
-        let end = min(start + chunkSize, base64.count)
-        let chunk = String(base64[base64.index(base64.startIndex, offsetBy: start)..<base64.index(base64.startIndex, offsetBy: end)])
-        guard let payload = chunk.data(using: .utf8) else {
-            finishFileUpload(success: false, message: "上传失败：数据编码错误")
-            return
-        }
-        conn.send(content: payload, completion: .contentProcessed { [weak self] error in
-            guard let self = self else { return }
-            if let error = error {
-                self.finishFileUpload(success: false, message: "上传失败：\(error.localizedDescription)")
-                return
-            }
-            self.showUploadMessage("上传中：\(currentChunk + 1)/\(totalChunks) 批…")
-            self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks,
-                            currentChunk: currentChunk + 1, conn: conn)
-        })
-    }
-
-    /// Wait for the bridge's explicit `{"fileAck":true,...}` confirmation.
-    /// Local socket write completion alone is NOT proof of a saved file.
-    private func waitForFileAck() {
-        uploadAckTimeout?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self = self, self.isUploadingFile else { return }
-            self.finishFileUpload(success: false, message: "上传超时：未收到车机保存确认，请更新车机端 SomeIpbridge")
-        }
-        uploadAckTimeout = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30.0, execute: work)
-    }
-
-    private func handleFileAck(_ json: [String: Any]) {
-        guard isUploadingFile else { return }
-        let ok = (json["ok"] as? Bool) ?? false
-        let ackName = (json["name"] as? String) ?? ""
-        guard ok else {
-            let reason = (json["error"] as? String) ?? "未知错误"
-            finishFileUpload(success: false, message: "上传失败：车机未保存（\(reason)）")
-            return
-        }
-        let savedBytes = Int((numericValue(in: json, keys: ["savedBytes"]) ?? -1.0).rounded())
-        guard ackName == pendingUploadName, savedBytes == pendingUploadExpectedSize else {
-            finishFileUpload(success: false, message: "上传校验失败：车机保存的大小或文件名不一致")
-            return
-        }
-        finishFileUpload(success: true, message: "✓ 上传完成：车机已保存 \(ackName)（\(savedBytes) 字节）")
-    }
-
-    private func finishFileUpload(success: Bool, message: String) {
-        uploadAckTimeout?.cancel()
-        uploadAckTimeout = nil
-        pendingUploadConnection = nil
-        pendingUploadName = ""
-        pendingUploadExpectedSize = 0
-        isUploadingFile = false
-        showUploadMessage(message)
-        // Resume GPS JSON heartbeats immediately after the stream is clean.
-        broadcastPosition()
     }
 }

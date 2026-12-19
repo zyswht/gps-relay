@@ -660,7 +660,7 @@ final class DashboardCardView: UIView {
         blink.duration = 0.72
         blink.autoreverses = true
         blink.repeatCount = Float.infinity
-        blink.timingFunction = CAMediaTimingFunction(name: .easeInOut)
+        blink.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         statusDot.layer.add(blink, forKey: "statusDotBlink")
     }
 

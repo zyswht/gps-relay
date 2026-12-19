@@ -1667,7 +1667,7 @@ final class ResumableFileUploader {
 // MARK: - Relay view controller
 
 final class RelayViewController: UIViewController, CLLocationManagerDelegate {
-    static let relayVersion = "v2.27"
+    static let relayVersion = "v2.28"
     static let relayTCPPort: NWEndpoint.Port = 8888
     static let relayPortText = "8888"
 
@@ -1698,6 +1698,11 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     var connections: [NWConnection] = []
     var lastCarSpeed: Double = 0.0
     var lastCarRxTs: TimeInterval = 0
+    // Event-driven compass push: Core Location heading callbacks are forwarded
+    // immediately (max ~20 Hz) instead of waiting for the 0.5 s GPS timer.
+    private var lastPositionBroadcastAt: TimeInterval = 0
+    private var headingBroadcastWork: DispatchWorkItem?
+    private var headingBroadcastGeneration = 0
 
     // Optional telemetry beyond the existing speed + gyroZ protocol. Missing
     // keys stay honest ("--") while the speed remains live.
@@ -1727,7 +1732,8 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
             locManager.requestWhenInUseAuthorization()
         }
         locManager.startUpdatingLocation()
-        locManager.headingFilter = 5
+        // 1° resolution makes small turns visible while rejecting sensor jitter.
+        locManager.headingFilter = 1
         locManager.startUpdatingHeading()
 
         startServer()
@@ -2128,6 +2134,11 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     func broadcastPosition() {
         guard !connections.isEmpty else { return }
         guard let loc = locManager.location, loc.coordinate.latitude != 0 else { return }
+        // Any regular broadcast already carries the latest heading. Invalidate
+        // a pending trailing compass push so it cannot send a duplicate.
+        headingBroadcastGeneration += 1
+        headingBroadcastWork = nil
+        lastPositionBroadcastAt = Date().timeIntervalSince1970
 
         let response: [String: Any] = [
             "lat": loc.coordinate.latitude,
@@ -2161,6 +2172,35 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
             lastHeading = newHeading.magneticHeading
         }
         lastHeadingAcc = newHeading.headingAccuracy
+        // Compass data is independent of GPS speed. Push it on the event itself
+        // rather than waiting for the telemetry timer; still require a usable
+        // magnetic/true heading and accuracy (the car rejects hacc <=0 or >=30).
+        guard lastHeading >= 0, lastHeadingAcc > 0, lastHeadingAcc < 30 else { return }
+        broadcastHeadingSoon()
+    }
+
+    /// Coalesces rapid Core Location callbacks to at most ~20 updates/second.
+    /// A trailing update is scheduled so the final direction after a quick turn
+    /// is never lost even when callbacks arrive faster than the minimum gap.
+    private func broadcastHeadingSoon() {
+        guard !connections.isEmpty else { return }
+        guard let loc = locManager.location, loc.coordinate.latitude != 0 else { return }
+        let minimumGap: TimeInterval = 0.05
+        let now = Date().timeIntervalSince1970
+        let wait = minimumGap - (now - lastPositionBroadcastAt)
+        if wait <= 0 {
+            broadcastPosition()
+            return
+        }
+        guard headingBroadcastWork == nil else { return }
+        let generation = headingBroadcastGeneration
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.headingBroadcastGeneration == generation else { return }
+            self.headingBroadcastWork = nil
+            self.broadcastPosition()
+        }
+        headingBroadcastWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

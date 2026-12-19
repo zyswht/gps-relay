@@ -126,6 +126,7 @@ fileprivate struct DashboardSnapshot: Equatable {
     var gpsAccuracyMeters: Double?
     var headingDegrees: Double?
     var portText: String
+    var localIPText: String = ""
     var connectionText: String
     var isConnected: Bool
     /// Drives the accent colour of the simulated/live gauge itself.  It is
@@ -159,25 +160,25 @@ private enum DemoDriveMode: Int, CaseIterable {
             return DashboardSnapshot(speedKmh: 93, rpm: 2275, gear: "D6",
                                      fuelPercent: 62, rangeKm: 426,
                                      gpsAccuracyMeters: nil, headingDegrees: nil,
-                                     portText: "8888", connectionText: "已经断开",
+                                     portText: "8888", localIPText: "", connectionText: "已经断开",
                                      isConnected: false, isOnline: true)
         case .sprint:
             return DashboardSnapshot(speedKmh: 126, rpm: 3560, gear: "D7",
                                      fuelPercent: 61, rangeKm: 418,
                                      gpsAccuracyMeters: nil, headingDegrees: nil,
-                                     portText: "8888", connectionText: "已经断开",
+                                     portText: "8888", localIPText: "", connectionText: "已经断开",
                                      isConnected: false, isOnline: true)
         case .missing:
             return DashboardSnapshot(speedKmh: 47, rpm: 1480, gear: "D4",
                                      fuelPercent: nil, rangeKm: nil,
                                      gpsAccuracyMeters: nil, headingDegrees: nil,
-                                     portText: "8888", connectionText: "已经断开",
+                                     portText: "8888", localIPText: "", connectionText: "已经断开",
                                      isConnected: false, isOnline: true)
         case .offline:
             return DashboardSnapshot(speedKmh: nil, rpm: nil, gear: nil,
                                      fuelPercent: nil, rangeKm: nil,
                                      gpsAccuracyMeters: nil, headingDegrees: nil,
-                                     portText: "8888", connectionText: "已经断开",
+                                     portText: "8888", localIPText: "", connectionText: "已经断开",
                                      isConnected: false, isOnline: false)
         }
     }
@@ -582,12 +583,12 @@ private struct CardLayout {
     let titleY: CGFloat
     let valueY: CGFloat
     let gpsTagY: CGFloat
+    let localIPY: CGFloat
     let fuelY: CGFloat
 }
 
 final class DashboardCardView: UIView {
     let gaugeView = SpeedGaugeView()
-    let detailsButton = UIButton(type: .custom)
     private let statusDot = UIView()
 
     private var snapshot = DemoDriveMode.snapshot(for: .cruise)
@@ -607,12 +608,6 @@ final class DashboardCardView: UIView {
         statusDot.layer.shadowOffset = .zero
         addSubview(statusDot)
         updateStatusDotAppearance()
-
-        detailsButton.backgroundColor = .clear
-        detailsButton.accessibilityLabel = "车况详情"
-        detailsButton.accessibilityHint = "查看 GPS、网络信息和上传文件"
-        detailsButton.showsTouchWhenHighlighted = false
-        addSubview(detailsButton)
     }
 
     required init?(coder: NSCoder) {
@@ -674,6 +669,7 @@ final class DashboardCardView: UIView {
                           titleY: size.height * 0.724,
                           valueY: size.height * 0.775,
                           gpsTagY: size.height * 0.834,
+                          localIPY: size.height * 0.876,
                           fuelY: size.height * 0.940)
     }
 
@@ -689,8 +685,6 @@ final class DashboardCardView: UIView {
                                  width: dotRadius * 2.0, height: dotRadius * 2.0)
         statusDot.layer.cornerRadius = dotRadius
         statusDot.layer.shadowRadius = 7.0 * layout.c
-        detailsButton.frame = CGRect(x: bounds.width * 0.64, y: layout.headerY - 26.0 * layout.c,
-                                     width: bounds.width * 0.36, height: 52.0 * layout.c)
         setNeedsDisplay()
     }
 
@@ -709,6 +703,7 @@ final class DashboardCardView: UIView {
         drawHeader(context, size: size, layout: layout)
         drawMetrics(context, size: size, layout: layout)
         drawGPSTag(context, size: size, layout: layout)
+        drawLocalIPRow(context, size: size, layout: layout)
         drawFuelRow(context, size: size, layout: layout)
     }
 
@@ -753,50 +748,6 @@ final class DashboardCardView: UIView {
         ])
         let stateSize = stateText.size()
         stateText.draw(at: CGPoint(x: 94.0 * c, y: y - stateSize.height / 2.0))
-
-        // "车况详情" and the hand-drawn expand arrows, right aligned together.
-        let detailFont = UIFont.systemFont(ofSize: 35.0 * c, weight: .regular)
-        let details = NSAttributedString(string: "车况详情", attributes: [
-            .font: detailFont,
-            .foregroundColor: palette.secondary
-        ])
-        let detailSize = details.size()
-        let rightPad = 65.0 * c
-        let iconWidth = 40.0 * c
-        let iconGap = 23.0 * c
-        let groupRight = size.width - rightPad
-        let textRight = groupRight - iconWidth - iconGap
-        details.draw(at: CGPoint(x: textRight - detailSize.width, y: y - detailSize.height / 2.0))
-        drawExpandIcon(context, in: CGRect(x: groupRight - iconWidth, y: y - iconWidth / 2.0,
-                                           width: iconWidth, height: iconWidth),
-                       color: palette.secondary)
-    }
-
-    private func drawExpandIcon(_ context: CGContext, in rect: CGRect, color: UIColor) {
-        let u = rect.width / 40.0
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x * u, y: rect.minY + y * u)
-        }
-        let path = UIBezierPath()
-        // North-east arrow.
-        path.move(to: point(20, 20)); path.addLine(to: point(36, 4))
-        path.move(to: point(24, 4)); path.addLine(to: point(36, 4)); path.addLine(to: point(36, 16))
-        // South-west arrow.
-        path.move(to: point(19, 21)); path.addLine(to: point(4, 36))
-        path.move(to: point(4, 24)); path.addLine(to: point(4, 36)); path.addLine(to: point(16, 36))
-
-        context.saveGState()
-        context.addPath(path.cgPath)
-        context.setLineWidth(3.3 * u)
-        context.setLineCap(.round)
-        context.setLineJoin(.round)
-        context.setStrokeColor(color.cgColor)
-        context.strokePath()
-        context.restoreGState()
-    }
-
-    private func textWidth(_ string: String, font: UIFont) -> CGFloat {
-        (string as NSString).size(withAttributes: [.font: font]).width
     }
 
     private func drawMetrics(_ context: CGContext, size: CGSize, layout: CardLayout) {
@@ -967,6 +918,24 @@ final class DashboardCardView: UIView {
                                        width: dotRadius * 2.0, height: dotRadius * 2.0))
         context.restoreGState()
         text.draw(at: CGPoint(x: groupLeft + dotRadius * 2.0 + gap, y: y - textSize.height / 2.0))
+    }
+
+    /// One compact row directly under the GPS marker showing the phone's LAN
+    /// address (the same value the old details popup used for "本机 IP").
+    private func drawLocalIPRow(_ context: CGContext, size: CGSize, layout: CardLayout) {
+        let c = layout.c
+        let y = layout.localIPY
+        let rawIP = snapshot.localIPText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasAddress = !rawIP.isEmpty && !rawIP.hasPrefix("未获取到")
+        let line = NSMutableAttributedString(string: "本机 IP：", attributes: [
+            .font: UIFont.systemFont(ofSize: 33.0 * c, weight: .regular),
+            .foregroundColor: palette.secondary
+        ])
+        line.append(NSAttributedString(string: rawIP.isEmpty ? "--" : rawIP, attributes: [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 39.0 * c, weight: .medium),
+            .foregroundColor: hasAddress ? palette.white : palette.secondary
+        ]))
+        dashDrawCentered(line, at: CGPoint(x: size.width / 2.0, y: y))
     }
 
     private func drawFuelRow(_ context: CGContext, size: CGSize, layout: CardLayout) {
@@ -1236,7 +1205,6 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     // Dashboard views.
     private let dashboardCard = DashboardCardView()
     private let tabBar = ModeTabBar()
-    private let dataModeLabel = UILabel()
     private let toastLabel = UILabel()
     private var selectedDemoMode: DemoDriveMode = .cruise
     private var toastHideWorkItem: DispatchWorkItem?
@@ -1309,22 +1277,14 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         let offsetX = (bounds.width - contentWidth) / 2.0
         let safe = view.safeAreaInsets
 
-        // Compact status caption above the card ("模拟数据" / "实时数据").
-        let modeFont = UIFont.systemFont(ofSize: max(10.5, 34.0 * u), weight: .medium)
-        dataModeLabel.font = modeFont
-        let modeHeight = ceil(modeFont.lineHeight)
-        let modeWidth = contentWidth * 0.40
-        let modeCenterX = offsetX + contentWidth * 0.6456
-        dataModeLabel.frame = CGRect(x: modeCenterX - modeWidth / 2.0, y: safe.top + 0.5 * u,
-                                     width: modeWidth, height: modeHeight)
-
         let margin = max(16.0, 52.5 * u)
         let tabHeight = max(48.0, 106.0 * u)
         let tabBottom = bounds.height - safe.bottom - max(3.0, 6.0 * u)
         let tabY = tabBottom - tabHeight
         let cardX = offsetX + margin
         let cardW = min(bounds.width - 2.0 * max(12.0, margin), contentWidth - 2.0 * margin)
-        let cardTop = dataModeLabel.frame.maxY + max(3.0, 10.0 * u)
+        // No caption above the card anymore: start just below the safe area.
+        let cardTop = safe.top + max(8.0, 20.0 * u)
         let cardBottom = tabY - max(4.0, 12.0 * u)
         let cardH = max(240.0, cardBottom - cardTop)
 
@@ -1337,7 +1297,6 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         guard previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle else { return }
         guard isViewLoaded else { return }
         view.backgroundColor = palette.background
-        dataModeLabel.textColor = palette.secondary
         setNeedsStatusBarAppearanceUpdate()
         refreshUI()
     }
@@ -1345,14 +1304,6 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     // MARK: UI construction
 
     private func buildUI() {
-        dataModeLabel.textAlignment = .center
-        dataModeLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .medium)
-        dataModeLabel.textColor = palette.secondary
-        dataModeLabel.text = "模拟数据"
-        dataModeLabel.accessibilityIdentifier = "dataModeLabel"
-        view.addSubview(dataModeLabel)
-
-        dashboardCard.detailsButton.addTarget(self, action: #selector(showDetails), for: .touchUpInside)
         view.addSubview(dashboardCard)
 
         tabBar.selectedIndex = selectedDemoMode.rawValue
@@ -1366,7 +1317,7 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
             self.selectedDemoMode = mode
             self.refreshUI()
             if self.isLiveTelemetry(now: Date().timeIntervalSince1970) {
-                self.showToast("当前优先显示车机实时数据；断开后将预览「\(mode.title)」")
+                self.showToast("当前优先显示车机实时车速；断开后将预览「\(mode.title)」")
             }
         }
         view.addSubview(tabBar)
@@ -1418,65 +1369,6 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         showToast(message)
     }
 
-    // MARK: Details sheet
-
-    @objc private func showDetails() {
-        let alert = UIAlertController(title: "车况详情", message: detailsMessage(), preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "上传文件到车机", style: .default) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
-                self?.pickFile()
-            }
-        })
-        alert.addAction(UIAlertAction(title: "关闭", style: .cancel, handler: nil))
-        present(alert, animated: true, completion: nil)
-    }
-
-    private func detailsMessage() -> String {
-        let now = Date().timeIntervalSince1970
-        let live = isLiveTelemetry(now: now)
-        let connected = !connections.isEmpty
-        var lines: [String] = []
-
-        if connected && live {
-            lines.append("车机：已连接 · 实时数据")
-        } else if connected {
-            lines.append("车机：已连接 · 等待实时数据（当前为「\(selectedDemoMode.title)」预览）")
-        } else if selectedDemoMode == .offline {
-            lines.append("车机：已经断开（当前为离线预览，等待车机）")
-        } else {
-            lines.append("车机：已经断开（当前为「\(selectedDemoMode.title)」模拟预览，等待车机）")
-        }
-        lines.append("中继：\(serverStateText)")
-        lines.append("TCP 端口：\(RelayViewController.relayPortText)")
-        lines.append("本机 IP：\(getLocalIp())")
-
-        if let loc = locManager.location, loc.coordinate.latitude != 0 {
-            lines.append(String(format: "GPS：%.5f, %.5f", loc.coordinate.latitude, loc.coordinate.longitude))
-            let accuracyText = currentGPSAccuracy().map { String(format: "±%.1f 米", $0) } ?? "--"
-            if let heading = currentHeading(for: loc) {
-                lines.append(String(format: "定位精度：%@ · 航向：%.0f°%@", accuracyText, heading, dashDirectionName(heading)))
-            } else {
-                lines.append("定位精度：\(accuracyText) · 航向：--")
-            }
-        } else {
-            switch locManager.authorizationStatus {
-            case .denied:
-                lines.append("GPS：定位权限被拒，请到系统设置中开启")
-            case .restricted:
-                lines.append("GPS：定位受限")
-            case .notDetermined:
-                lines.append("GPS：尚未授权定位")
-            default:
-                lines.append("GPS：等待定位…")
-            }
-        }
-        if live {
-            let rpmText = lastCarRPM.map { String(format: "%.0f rpm", $0) } ?? "rpm 未上报"
-            lines.append(String(format: "实时车速：%.0f km/h · %@", lastCarSpeed, rpmText))
-        }
-        return lines.joined(separator: "\n")
-    }
-
     // MARK: Connection state and dashboard refresh
 
     private func isLiveTelemetry(now: TimeInterval) -> Bool {
@@ -1503,7 +1395,7 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
                                  fuelPercent: lastCarFuelPercent, rangeKm: lastCarRangeKm,
                                  gpsAccuracyMeters: currentGPSAccuracy(),
                                  headingDegrees: currentHeading(),
-                                 portText: RelayViewController.relayPortText,
+                                 portText: RelayViewController.relayPortText, localIPText: "",
                                  connectionText: "已连接", isConnected: true, isOnline: true)
     }
 
@@ -1519,23 +1411,11 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         snapshot.gpsAccuracyMeters = currentGPSAccuracy()
         snapshot.headingDegrees = currentHeading()
         snapshot.portText = RelayViewController.relayPortText
+        snapshot.localIPText = getLocalIp()
         snapshot.isConnected = connected
         snapshot.connectionText = connected ? "已连接" : "已经断开"
         dashboardCard.apply(snapshot)
         view.backgroundColor = currentPalette.background
-        dataModeLabel.textColor = currentPalette.secondary
-
-        let modeText: String
-        if live {
-            modeText = "实时数据"
-        } else if connected {
-            modeText = "等待数据"
-        } else if selectedDemoMode == .offline {
-            modeText = "离线预览"
-        } else {
-            modeText = "模拟数据"
-        }
-        if dataModeLabel.text != modeText { dataModeLabel.text = modeText }
         if tabBar.selectedIndex != selectedDemoMode.rawValue {
             tabBar.selectedIndex = selectedDemoMode.rawValue
         }

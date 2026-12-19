@@ -138,6 +138,18 @@ fileprivate struct DashboardSnapshot: Equatable {
     /// Drives the accent colour of the simulated/live gauge itself.  It is
     /// separate from `isConnected`, which is always the real socket state.
     var isOnline: Bool
+
+    /// Default presentation before any car telemetry arrives.  Speed, rpm and
+    /// gear are real neutral starting values; data that needs future car APIs
+    /// stays empty instead of showing invented numbers.
+    static func standby() -> DashboardSnapshot {
+        DashboardSnapshot(speedKmh: 0, rpm: 0, gear: "D",
+                          fuelPercent: nil, rangeKm: nil,
+                          gpsAccuracyMeters: nil, headingDegrees: nil,
+                          gpsLatitude: nil, gpsLongitude: nil,
+                          portText: RelayViewController.relayPortText, localIPText: "",
+                          connectionText: "已经断开", isConnected: false, isOnline: true)
+    }
 }
 
 private enum DemoDriveMode: Int, CaseIterable {
@@ -156,42 +168,6 @@ private enum DemoDriveMode: Int, CaseIterable {
         }
     }
 
-    /// Preview data used only while no live car data is arriving.  The landing
-    /// state is the supplied reference: 93 km/h, D6, 2275 rpm.  The three
-    /// lower metrics are live system readings filled in by refreshUI(), not
-    /// simulated vehicle data.
-    static func snapshot(for mode: DemoDriveMode) -> DashboardSnapshot {
-        switch mode {
-        case .cruise:
-            return DashboardSnapshot(speedKmh: 93, rpm: 2275, gear: "D6",
-                                     fuelPercent: 62, rangeKm: 426,
-                                     gpsAccuracyMeters: nil, headingDegrees: nil,
-                                     gpsLatitude: nil, gpsLongitude: nil,
-                                     portText: "8888", localIPText: "", connectionText: "已经断开",
-                                     isConnected: false, isOnline: true)
-        case .sprint:
-            return DashboardSnapshot(speedKmh: 126, rpm: 3560, gear: "D7",
-                                     fuelPercent: 61, rangeKm: 418,
-                                     gpsAccuracyMeters: nil, headingDegrees: nil,
-                                     gpsLatitude: nil, gpsLongitude: nil,
-                                     portText: "8888", localIPText: "", connectionText: "已经断开",
-                                     isConnected: false, isOnline: true)
-        case .missing:
-            return DashboardSnapshot(speedKmh: 47, rpm: 1480, gear: "D4",
-                                     fuelPercent: nil, rangeKm: nil,
-                                     gpsAccuracyMeters: nil, headingDegrees: nil,
-                                     gpsLatitude: nil, gpsLongitude: nil,
-                                     portText: "8888", localIPText: "", connectionText: "已经断开",
-                                     isConnected: false, isOnline: true)
-        case .offline:
-            return DashboardSnapshot(speedKmh: nil, rpm: nil, gear: nil,
-                                     fuelPercent: nil, rangeKm: nil,
-                                     gpsAccuracyMeters: nil, headingDegrees: nil,
-                                     gpsLatitude: nil, gpsLongitude: nil,
-                                     portText: "8888", localIPText: "", connectionText: "已经断开",
-                                     isConnected: false, isOnline: false)
-        }
-    }
 }
 
 // MARK: - Geometry helpers
@@ -244,7 +220,7 @@ private func dashDirectionName(_ degrees: Double) -> String {
 // MARK: - Tachometer + speedometer
 
 final class SpeedGaugeView: UIView {
-    fileprivate var state = GaugeState(speedKmh: 93, rpm: 2275, gear: "D6", isOnline: true)
+    fileprivate var state = GaugeState(speedKmh: 0, rpm: 0, gear: "D", isOnline: true)
     /// Outer radius in points. Set by the dashboard during layout.
     var radius: CGFloat = 0 {
         didSet { if oldValue != radius { setNeedsDisplay() } }
@@ -601,7 +577,7 @@ final class DashboardCardView: UIView {
     let gaugeView = SpeedGaugeView()
     private let statusDot = UIView()
 
-    private var snapshot = DemoDriveMode.snapshot(for: .cruise)
+    private var snapshot = DashboardSnapshot.standby()
     private var lastApplied: DashboardSnapshot?
     private var palette: DashboardPalette { DashboardPalette(traitCollection) }
 
@@ -1259,7 +1235,7 @@ final class ModeTabBar: UIView {
 // MARK: - Relay view controller
 
 final class RelayViewController: UIViewController, CLLocationManagerDelegate {
-    static let relayVersion = "v2.24"
+    static let relayVersion = "v2.25"
     static let relayTCPPort: NWEndpoint.Port = 8888
     static let relayPortText = "8888"
 
@@ -1458,7 +1434,9 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
 
     private func liveSnapshot() -> DashboardSnapshot {
         let speed = lastCarSpeed.isFinite ? max(0.0, lastCarSpeed) : nil
-        return DashboardSnapshot(speedKmh: speed, rpm: lastCarRPM, gear: lastCarGear,
+        // The bridge currently reports speed only.  rpm / gear fall back to
+        // their neutral defaults until the car API starts supplying them.
+        return DashboardSnapshot(speedKmh: speed, rpm: lastCarRPM ?? 0.0, gear: lastCarGear ?? "D",
                                  fuelPercent: lastCarFuelPercent, rangeKm: lastCarRangeKm,
                                  gpsAccuracyMeters: currentGPSAccuracy(),
                                  headingDegrees: currentHeading(),
@@ -1473,7 +1451,7 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         let now = Date().timeIntervalSince1970
         let connected = !connections.isEmpty
         let live = isLiveTelemetry(now: now)
-        var snapshot = live ? liveSnapshot() : DemoDriveMode.snapshot(for: selectedDemoMode)
+        var snapshot = live ? liveSnapshot() : DashboardSnapshot.standby()
         // Connection state and the lower three metrics always describe the
         // real phone/relay, independent of the preview mode above.
         snapshot.gpsAccuracyMeters = currentGPSAccuracy()

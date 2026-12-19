@@ -128,6 +128,7 @@ fileprivate struct DashboardSnapshot: Equatable {
     var gear: String?
     var fuelPercent: Double?
     var rangeKm: Double?
+    var batteryVoltage: Double?
     var gpsAccuracyMeters: Double?
     var headingDegrees: Double?
     var gpsLatitude: Double? = nil
@@ -145,7 +146,7 @@ fileprivate struct DashboardSnapshot: Equatable {
     /// stays empty instead of showing invented numbers.
     static func standby() -> DashboardSnapshot {
         DashboardSnapshot(speedKmh: 0, rpm: 0, gear: "D",
-                          fuelPercent: nil, rangeKm: nil,
+                          fuelPercent: nil, rangeKm: nil, batteryVoltage: nil,
                           gpsAccuracyMeters: nil, headingDegrees: nil,
                           gpsLatitude: nil, gpsLongitude: nil,
                           portText: RelayViewController.relayPortText, localIPText: "",
@@ -735,6 +736,26 @@ final class DashboardCardView: UIView {
         ])
         let stateSize = stateText.size()
         stateText.draw(at: CGPoint(x: 94.0 * c, y: y - stateSize.height / 2.0))
+
+        // v2.29: live vehicle voltage from the car bridge, right-aligned in the
+        // header. Missing data stays an honest "--"; no fabricated reading.
+        let voltageString: String
+        if let volts = snapshot.batteryVoltage, volts.isFinite, volts > 0 {
+            voltageString = String(format: "%.1f V", volts)
+        } else {
+            voltageString = "--"
+        }
+        let voltageLine = NSMutableAttributedString(string: "电压 ", attributes: [
+            .font: UIFont.systemFont(ofSize: 32.0 * c, weight: .regular),
+            .foregroundColor: palette.secondary
+        ])
+        voltageLine.append(NSAttributedString(string: voltageString, attributes: [
+            .font: roundedFont(40.0 * c, weight: .medium),
+            .foregroundColor: snapshot.batteryVoltage == nil ? palette.secondary : palette.white
+        ]))
+        let voltageSize = voltageLine.size()
+        voltageLine.draw(at: CGPoint(x: size.width - 62.0 * c - voltageSize.width,
+                                     y: y - voltageSize.height / 2.0))
     }
 
     private func drawMetrics(_ context: CGContext, size: CGSize, layout: CardLayout) {
@@ -1667,7 +1688,7 @@ final class ResumableFileUploader {
 // MARK: - Relay view controller
 
 final class RelayViewController: UIViewController, CLLocationManagerDelegate {
-    static let relayVersion = "v2.28"
+    static let relayVersion = "v2.29"
     static let relayTCPPort: NWEndpoint.Port = 8888
     static let relayPortText = "8888"
 
@@ -1710,6 +1731,7 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     private var lastCarGear: String?
     private var lastCarFuelPercent: Double?
     private var lastCarRangeKm: Double?
+    private var lastCarVoltage: Double?
 
     // MARK: Lifecycle
 
@@ -1878,10 +1900,11 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
 
     private func liveSnapshot() -> DashboardSnapshot {
         let speed = lastCarSpeed.isFinite ? max(0.0, lastCarSpeed) : nil
-        // The bridge currently reports speed only.  rpm / gear fall back to
-        // their neutral defaults until the car API starts supplying them.
-        return DashboardSnapshot(speedKmh: speed, rpm: lastCarRPM ?? 0.0, gear: lastCarGear ?? "D",
+        // v2.29: bridge supplies live rpm / gear / range / voltage. Keep them
+        // optional so an unavailable channel is displayed as unknown, not zero.
+        return DashboardSnapshot(speedKmh: speed, rpm: lastCarRPM, gear: lastCarGear,
                                  fuelPercent: lastCarFuelPercent, rangeKm: lastCarRangeKm,
+                                 batteryVoltage: lastCarVoltage,
                                  gpsAccuracyMeters: currentGPSAccuracy(),
                                  headingDegrees: currentHeading(),
                                  gpsLatitude: nil, gpsLongitude: nil,
@@ -2074,6 +2097,7 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         lastCarGear = gearValue(in: json)
         lastCarFuelPercent = numericValue(in: json, keys: ["fuelLevel", "fuel_level", "fuelPercent", "fuel_percent"])
         lastCarRangeKm = numericValue(in: json, keys: ["range", "rangeKm", "range_km", "remainingRange"])
+        lastCarVoltage = numericValue(in: json, keys: ["voltage", "batteryVoltage", "battery_voltage", "carVoltage"])
         if let carIP = json["carIp"] as? String, !carIP.isEmpty {
             lastCarIP = carIP
         }

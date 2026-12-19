@@ -1150,11 +1150,17 @@ final class ModeTabBar: UIView {
         onSelect?(0)
     }
 
-    private func metrics() -> (scale: CGFloat, pad: CGFloat, cellWidth: CGFloat) {
+    private func metrics() -> (scale: CGFloat, pad: CGFloat, uploadWidth: CGFloat, modeGap: CGFloat, modeWidth: CGFloat) {
         let s = max(0.001, bounds.width / 950.0)
         let pad = 9.0 * s
-        let cellWidth = max(1.0, (bounds.width - pad * 2.0) / CGFloat(titles.count))
-        return (s, pad, cellWidth)
+        // The upload button keeps comfortable horizontal padding, followed by
+        // a real gap before the cruise pill — visually similar to the gap
+        // between the cruise pill and the "提速" label that follows it.
+        let uploadWidth = 188.0 * s
+        let modeGap = 40.0 * s
+        let innerWidth = bounds.width - pad * 2.0
+        let modeWidth = max(1.0, (innerWidth - uploadWidth - modeGap) / 4.0)
+        return (s, pad, uploadWidth, modeGap, modeWidth)
     }
 
     private func updateButtonStyles() {
@@ -1198,14 +1204,13 @@ final class ModeTabBar: UIView {
         let layout = metrics()
         let pillHeight = bounds.height * 0.82
         let pillY = (bounds.height - pillHeight) / 2.0
-        let uploadInset = 2.0 * layout.scale
         for (index, button) in buttons.enumerated() {
             if index == 0 {
-                button.frame = CGRect(x: layout.pad + uploadInset, y: pillY,
-                                      width: layout.cellWidth - uploadInset * 2.0, height: pillHeight)
+                button.frame = CGRect(x: layout.pad, y: pillY,
+                                      width: layout.uploadWidth, height: pillHeight)
             } else {
-                button.frame = CGRect(x: layout.pad + CGFloat(index) * layout.cellWidth, y: 0,
-                                      width: layout.cellWidth, height: bounds.height)
+                button.frame = CGRect(x: layout.pad + layout.uploadWidth + layout.modeGap + CGFloat(index - 1) * layout.modeWidth,
+                                      y: 0, width: layout.modeWidth, height: bounds.height)
             }
         }
         updateButtonStyles()
@@ -1229,8 +1234,9 @@ final class ModeTabBar: UIView {
 
         // Selected pill.
         let pillH = bounds.height * 0.82
-        let pillW = layout.cellWidth
-        let pillRect = CGRect(x: layout.pad + CGFloat(selectedIndex) * layout.cellWidth,
+        let selectedMode = max(1, min(titles.count - 1, selectedIndex))
+        let pillW = layout.modeWidth
+        let pillRect = CGRect(x: layout.pad + layout.uploadWidth + layout.modeGap + CGFloat(selectedMode - 1) * layout.modeWidth,
                               y: (bounds.height - pillH) / 2.0, width: pillW, height: pillH)
         let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: pillH * 0.26)
         context.saveGState()
@@ -1253,7 +1259,7 @@ final class ModeTabBar: UIView {
 // MARK: - Relay view controller
 
 final class RelayViewController: UIViewController, CLLocationManagerDelegate {
-    static let relayVersion = "v2.18"
+    static let relayVersion = "v2.24"
     static let relayTCPPort: NWEndpoint.Port = 8888
     static let relayPortText = "8888"
 

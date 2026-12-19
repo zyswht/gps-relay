@@ -3,19 +3,19 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDisplayName</key>
-    <string>GPS涓户</string>
+    <string>GPS中继</string>
     <key>CFBundleExecutable</key>
     <string>GPSRelay</string>
     <key>CFBundleIdentifier</key>
     <string>com.hait.gpsrelay</string>
     <key>CFBundleName</key>
-    <string>GPS涓户</string>
+    <string>GPS中继</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
+    <string>2.24</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>224</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>UILaunchScreen</key>
@@ -32,11 +32,11 @@
         <string>UIInterfaceOrientationLandscapeRight</string>
     </array>
     <key>NSLocationWhenInUseUsageDescription</key>
-    <string>闇€瑕佹寔缁幏鍙朑PS瀹氫綅锛屽皢浣嶇疆杞彂缁欒溅鏈?/string>
+    <string>需要持续获取GPS定位，将位置转发给车机</string>
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-    <string>闇€瑕佹寔缁幏鍙朑PS瀹氫綅锛屽皢浣嶇疆杞彂缁欒溅鏈?/string>
+    <string>需要持续获取GPS定位，将位置转发给车机</string>
     <key>NSLocationAlwaysUsageDescription</key>
-    <string>闇€瑕佹寔缁幏鍙朑PS瀹氫綅锛屽皢浣嶇疆杞彂缁欒溅鏈?/string>
+    <string>需要持续获取GPS定位，将位置转发给车机</string>
     <key>UIBackgroundModes</key>
     <array>
         <string>location</string>
@@ -46,5 +46,7 @@
         <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>需要访问本地网络以与车机通信</string>
 </dict>
 </plist>

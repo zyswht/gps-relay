@@ -125,6 +125,8 @@ fileprivate struct DashboardSnapshot: Equatable {
     var rangeKm: Double?
     var gpsAccuracyMeters: Double?
     var headingDegrees: Double?
+    var gpsLatitude: Double? = nil
+    var gpsLongitude: Double? = nil
     var portText: String
     var localIPText: String = ""
     var connectionText: String
@@ -160,24 +162,28 @@ private enum DemoDriveMode: Int, CaseIterable {
             return DashboardSnapshot(speedKmh: 93, rpm: 2275, gear: "D6",
                                      fuelPercent: 62, rangeKm: 426,
                                      gpsAccuracyMeters: nil, headingDegrees: nil,
+                                     gpsLatitude: nil, gpsLongitude: nil,
                                      portText: "8888", localIPText: "", connectionText: "已经断开",
                                      isConnected: false, isOnline: true)
         case .sprint:
             return DashboardSnapshot(speedKmh: 126, rpm: 3560, gear: "D7",
                                      fuelPercent: 61, rangeKm: 418,
                                      gpsAccuracyMeters: nil, headingDegrees: nil,
+                                     gpsLatitude: nil, gpsLongitude: nil,
                                      portText: "8888", localIPText: "", connectionText: "已经断开",
                                      isConnected: false, isOnline: true)
         case .missing:
             return DashboardSnapshot(speedKmh: 47, rpm: 1480, gear: "D4",
                                      fuelPercent: nil, rangeKm: nil,
                                      gpsAccuracyMeters: nil, headingDegrees: nil,
+                                     gpsLatitude: nil, gpsLongitude: nil,
                                      portText: "8888", localIPText: "", connectionText: "已经断开",
                                      isConnected: false, isOnline: true)
         case .offline:
             return DashboardSnapshot(speedKmh: nil, rpm: nil, gear: nil,
                                      fuelPercent: nil, rangeKm: nil,
                                      gpsAccuracyMeters: nil, headingDegrees: nil,
+                                     gpsLatitude: nil, gpsLongitude: nil,
                                      portText: "8888", localIPText: "", connectionText: "已经断开",
                                      isConnected: false, isOnline: false)
         }
@@ -702,7 +708,7 @@ final class DashboardCardView: UIView {
         drawCardChrome(context, size: size, layout: layout)
         drawHeader(context, size: size, layout: layout)
         drawMetrics(context, size: size, layout: layout)
-        drawGPSTag(context, size: size, layout: layout)
+        drawGPSRow(context, size: size, layout: layout)
         drawLocalIPRow(context, size: size, layout: layout)
         drawFuelRow(context, size: size, layout: layout)
     }
@@ -890,20 +896,33 @@ final class DashboardCardView: UIView {
         context.restoreGState()
     }
 
-    /// Replaces the three pager dots with a compact "GPS" section marker.
-    /// Its dot is tinted only when Core Location currently has a fix.
-    private func drawGPSTag(_ context: CGContext, size: CGSize, layout: CardLayout) {
+    /// Replaces the old pager dots / GPS tag with the live coordinate pair from
+    /// Core Location, using the same five-decimal format the details used.
+    /// The small leading dot is bright only while a fix is available.
+    private func drawGPSRow(_ context: CGContext, size: CGSize, layout: CardLayout) {
         let c = layout.c
         let y = layout.gpsTagY
-        let hasFix = snapshot.gpsAccuracyMeters != nil
-        let color = hasFix ? palette.accent : palette.secondary
-        let text = NSAttributedString(string: "GPS", attributes: [
+        let hasFix: Bool
+        let coordinates: String
+        if let latitude = snapshot.gpsLatitude, let longitude = snapshot.gpsLongitude,
+           latitude.isFinite, longitude.isFinite {
+            hasFix = true
+            coordinates = String(format: "%.5f, %.5f", latitude, longitude)
+        } else {
+            hasFix = false
+            coordinates = "--, --"
+        }
+        let line = NSMutableAttributedString(string: "GPS：", attributes: [
             .font: roundedFont(36.0 * c, weight: .bold),
-            .foregroundColor: color,
-            .kern: 2.0 * c
+            .foregroundColor: hasFix ? palette.accent : palette.secondary,
+            .kern: 0.8 * c
         ])
-        let textSize = text.size()
-        let dotRadius = 4.2 * c
+        line.append(NSAttributedString(string: coordinates, attributes: [
+            .font: roundedFont(37.0 * c, weight: .medium),
+            .foregroundColor: hasFix ? palette.white : palette.secondary
+        ]))
+        let textSize = line.size()
+        let dotRadius = 3.8 * c
         let gap = 7.5 * c
         let totalWidth = dotRadius * 2.0 + gap + textSize.width
         let groupLeft = size.width / 2.0 - totalWidth / 2.0
@@ -917,7 +936,7 @@ final class DashboardCardView: UIView {
         context.fillEllipse(in: CGRect(x: dotCenter.x - dotRadius, y: dotCenter.y - dotRadius,
                                        width: dotRadius * 2.0, height: dotRadius * 2.0))
         context.restoreGState()
-        text.draw(at: CGPoint(x: groupLeft + dotRadius * 2.0 + gap, y: y - textSize.height / 2.0))
+        line.draw(at: CGPoint(x: groupLeft + dotRadius * 2.0 + gap, y: y - textSize.height / 2.0))
     }
 
     /// One compact row directly under the GPS marker showing the phone's LAN
@@ -1381,6 +1400,12 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         return loc.horizontalAccuracy
     }
 
+    private func currentGPSCoordinates() -> (latitude: Double, longitude: Double)? {
+        guard let loc = locManager.location, loc.coordinate.latitude != 0,
+              loc.coordinate.latitude.isFinite, loc.coordinate.longitude.isFinite else { return nil }
+        return (loc.coordinate.latitude, loc.coordinate.longitude)
+    }
+
     private func currentHeading(for location: CLLocation? = nil) -> Double? {
         if let loc = location ?? locManager.location, loc.course.isFinite, loc.course >= 0 {
             return loc.course
@@ -1395,6 +1420,7 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
                                  fuelPercent: lastCarFuelPercent, rangeKm: lastCarRangeKm,
                                  gpsAccuracyMeters: currentGPSAccuracy(),
                                  headingDegrees: currentHeading(),
+                                 gpsLatitude: nil, gpsLongitude: nil,
                                  portText: RelayViewController.relayPortText, localIPText: "",
                                  connectionText: "已连接", isConnected: true, isOnline: true)
     }
@@ -1410,6 +1436,13 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         // real phone/relay, independent of the preview mode above.
         snapshot.gpsAccuracyMeters = currentGPSAccuracy()
         snapshot.headingDegrees = currentHeading()
+        if let coordinate = currentGPSCoordinates() {
+            snapshot.gpsLatitude = coordinate.latitude
+            snapshot.gpsLongitude = coordinate.longitude
+        } else {
+            snapshot.gpsLatitude = nil
+            snapshot.gpsLongitude = nil
+        }
         snapshot.portText = RelayViewController.relayPortText
         snapshot.localIPText = getLocalIp()
         snapshot.isConnected = connected

@@ -52,6 +52,10 @@ private struct DashboardPalette {
         useLight ? dashColor(0x6D919E, alpha: 0.55) : dashColor(0x7A91A3, alpha: 0.42)
     }
     var tabHighlightText: UIColor { pick(0x8895A1, 0x405764) }
+    // Dedicated action button in the bottom bar (not a selectable mode).
+    var uploadButtonFill: UIColor { pick(0x1A3D39, 0xD6ECE7) }
+    var uploadButtonBorder: UIColor { pick(0x329D90, 0x48A899) }
+    var uploadButtonText: UIColor { pick(0x9BF5DF, 0x056656) }
     var white: UIColor { pick(0xF5F8FB, 0x152831) }
     var secondary: UIColor { pick(0xA2ADB8, 0x5C6F7B) }
     var headerDisconnected: UIColor { pick(0x7B8791, 0x81929D) }
@@ -786,7 +790,7 @@ final class DashboardCardView: UIView {
         if let accuracy = snapshot.gpsAccuracyMeters, accuracy.isFinite, accuracy > 0 {
             hasAccuracy = true
             let decimals = accuracy < 100 ? 1 : 0
-            accuracyText = "±" + String(format: "%.\(decimals)f", accuracy)
+            accuracyText = String(format: "%.\(decimals)f", accuracy)
         } else {
             hasAccuracy = false
             accuracyText = "--"
@@ -794,22 +798,21 @@ final class DashboardCardView: UIView {
 
         let hasHeading: Bool
         let headingText: String
-        let headingUnit: String
         if let heading = snapshot.headingDegrees, heading.isFinite {
             hasHeading = true
             var normalized = heading.truncatingRemainder(dividingBy: 360.0)
             if normalized < 0 { normalized += 360.0 }
-            headingText = String(format: "%.0f", normalized)
-            headingUnit = "° " + dashDirectionName(normalized)
+            // Only one of the eight compass names; no numeric degrees.
+            headingText = dashDirectionName(normalized)
         } else {
             hasHeading = false
             headingText = "--"
-            headingUnit = "°"
         }
 
         let hasPort = !snapshot.portText.isEmpty
         let numbers = [accuracyText, headingText, snapshot.portText.isEmpty ? "--" : snapshot.portText]
-        let units = ["m", headingUnit, "TCP"]
+        // Accuracy keeps its metre unit; heading/port have no extra unit text.
+        let units = ["m", "", ""]
         let available = [hasAccuracy, hasHeading, hasPort]
 
         for index in 0..<3 {
@@ -831,10 +834,12 @@ final class DashboardCardView: UIView {
                 .font: numericFont,
                 .foregroundColor: available[index] ? palette.white : palette.secondary
             ])
-            value.append(NSAttributedString(string: " " + units[index], attributes: [
-                .font: unitFont,
-                .foregroundColor: palette.secondary
-            ]))
+            if !units[index].isEmpty {
+                value.append(NSAttributedString(string: " " + units[index], attributes: [
+                    .font: unitFont,
+                    .foregroundColor: palette.secondary
+                ]))
+            }
             dashDrawCentered(value, at: CGPoint(x: columnCenter, y: layout.valueY))
         }
     }
@@ -1087,7 +1092,8 @@ final class DashboardCardView: UIView {
 // MARK: - Mode tab bar
 
 final class ModeTabBar: UIView {
-    // Index 0 is an action ("上传文件"); indexes 1...4 are preview modes.
+    // Index 0 is a real action button. Indexes 1...4 are reserved preview
+    // modes: they stay visible but are deliberately non-interactive for now.
     private let titles = ["上传文件", "巡航", "提速", "缺项", "断开"]
     private var buttons: [UIButton] = []
     var onSelect: ((Int) -> Void)?
@@ -1114,7 +1120,12 @@ final class ModeTabBar: UIView {
             button.titleLabel?.textAlignment = .center
             button.titleLabel?.adjustsFontSizeToFitWidth = true
             button.titleLabel?.minimumScaleFactor = 0.7
-            button.addTarget(self, action: #selector(tabTapped(_:)), for: .touchUpInside)
+            if index == 0 {
+                button.addTarget(self, action: #selector(tabTapped(_:)), for: .touchUpInside)
+            } else {
+                button.isEnabled = false
+                button.isUserInteractionEnabled = false
+            }
             addSubview(button)
             buttons.append(button)
         }
@@ -1134,13 +1145,9 @@ final class ModeTabBar: UIView {
     }
 
     @objc private func tabTapped(_ sender: UIButton) {
-        if sender.tag == 0 {
-            // Upload is an action rather than a mode: keep the current pill.
-            onSelect?(0)
-            return
-        }
-        selectedIndex = sender.tag
-        onSelect?(sender.tag)
+        guard sender.tag == 0 else { return }
+        // Upload is an action rather than a mode: keep the current pill.
+        onSelect?(0)
     }
 
     private func metrics() -> (scale: CGFloat, pad: CGFloat, cellWidth: CGFloat) {
@@ -1154,23 +1161,52 @@ final class ModeTabBar: UIView {
         let s = metrics().scale
         for (index, button) in buttons.enumerated() {
             let selected = index == selectedIndex
-            // The four-character upload action gets a little extra breathing room.
-            let fontSize = (index == 0 ? 41.0 : 44.0) * s
-            let font = UIFont.systemFont(ofSize: fontSize, weight: selected ? .medium : .regular)
-            button.titleLabel?.font = font
-            button.setTitleColor(selected ? palette.white : palette.secondary, for: .normal)
-            button.setTitleColor(selected ? palette.white : palette.tabHighlightText, for: .highlighted)
-            button.accessibilityTraits = selected ? [.button, .selected] : .button
-            button.accessibilityLabel = titles[index] + (selected ? "，已选中" : "")
+            if index == 0 {
+                // A distinct tinted, outlined pill makes the upload action read
+                // as a button instead of another mode tab.
+                let pillHeight = bounds.height * 0.82
+                button.backgroundColor = palette.uploadButtonFill
+                button.layer.cornerRadius = pillHeight * 0.26
+                button.layer.borderWidth = 1.0
+                button.layer.borderColor = palette.uploadButtonBorder.cgColor
+                button.layer.masksToBounds = true
+                button.titleLabel?.font = UIFont.systemFont(ofSize: 41.0 * s, weight: .semibold)
+                button.setTitleColor(palette.uploadButtonText, for: .normal)
+                button.setTitleColor(palette.uploadButtonText.withAlphaComponent(0.58), for: .highlighted)
+                button.setTitleColor(palette.uploadButtonText, for: .disabled)
+                button.accessibilityLabel = "上传文件"
+                button.accessibilityHint = "选择文件并上传到车机"
+                button.accessibilityTraits = .button
+            } else {
+                button.backgroundColor = .clear
+                button.layer.borderWidth = 0.0
+                button.titleLabel?.font = UIFont.systemFont(ofSize: 44.0 * s, weight: selected ? .medium : .regular)
+                let normalColor = selected ? palette.white : palette.secondary
+                button.setTitleColor(normalColor, for: .normal)
+                button.setTitleColor(selected ? palette.white : palette.tabHighlightText, for: .highlighted)
+                // Keep the reference styling even though interaction is off.
+                button.setTitleColor(normalColor, for: .disabled)
+                button.accessibilityTraits = selected ? [.button, .selected] : .button
+                button.accessibilityLabel = titles[index] + (selected ? "，已选中" : "")
+                button.accessibilityHint = "功能暂未开放"
+            }
         }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         let layout = metrics()
+        let pillHeight = bounds.height * 0.82
+        let pillY = (bounds.height - pillHeight) / 2.0
+        let uploadInset = 2.0 * layout.scale
         for (index, button) in buttons.enumerated() {
-            button.frame = CGRect(x: layout.pad + CGFloat(index) * layout.cellWidth, y: 0,
-                                  width: layout.cellWidth, height: bounds.height)
+            if index == 0 {
+                button.frame = CGRect(x: layout.pad + uploadInset, y: pillY,
+                                      width: layout.cellWidth - uploadInset * 2.0, height: pillHeight)
+            } else {
+                button.frame = CGRect(x: layout.pad + CGFloat(index) * layout.cellWidth, y: 0,
+                                      width: layout.cellWidth, height: bounds.height)
+            }
         }
         updateButtonStyles()
         setNeedsDisplay()

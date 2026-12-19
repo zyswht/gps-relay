@@ -1235,7 +1235,7 @@ final class ModeTabBar: UIView {
 // MARK: - Relay view controller
 
 final class RelayViewController: UIViewController, CLLocationManagerDelegate {
-    static let relayVersion = "v2.25"
+    static let relayVersion = "v2.26"
     static let relayTCPPort: NWEndpoint.Port = 8888
     static let relayPortText = "8888"
 
@@ -1246,6 +1246,15 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     private var selectedDemoMode: DemoDriveMode = .cruise
     private var toastHideWorkItem: DispatchWorkItem?
     private var serverStateText = "启动中…"
+    // Reliable file upload state. The relay pauses phone->car heartbeats while
+    // a file is in flight and only reports success after the car acknowledges
+    // that the final file is on disk with the expected byte count.
+    private var isUploadingFile = false
+    private var pendingUploadName = ""
+    private var pendingUploadExpectedSize = 0
+    private var pendingUploadConnection: NWConnection?
+    private var uploadAckTimeout: DispatchWorkItem?
+    private var carReceiveBuffers: [ObjectIdentifier: Data] = [:]
 
     private var palette: DashboardPalette { DashboardPalette(traitCollection) }
 
@@ -1574,10 +1583,15 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
                 if !self.connections.contains(where: { $0 === conn }) {
                     self.connections.append(conn)
                 }
+                self.carReceiveBuffers[ObjectIdentifier(conn)] = Data()
                 self.refreshUI()
                 self.receiveData(on: conn)
             case .failed, .cancelled:
                 self.connections.removeAll { $0 === conn }
+                self.carReceiveBuffers.removeValue(forKey: ObjectIdentifier(conn))
+                if self.pendingUploadConnection === conn {
+                    self.finishFileUpload(success: false, message: "上传失败：车机连接已断开")
+                }
                 self.refreshUI()
             default:
                 break
@@ -1590,19 +1604,43 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, isComplete, _ in
             guard let self = self else { return }
             if let data = data, !data.isEmpty {
-                self.handleMessage(data)
+                self.consumeCarData(data, from: conn)
             }
             if !isComplete {
                 self.receiveData(on: conn)
             } else {
                 self.connections.removeAll { $0 === conn }
+                self.carReceiveBuffers.removeValue(forKey: ObjectIdentifier(conn))
+                if self.pendingUploadConnection === conn {
+                    self.finishFileUpload(success: false, message: "上传失败：车机连接已断开")
+                }
                 self.refreshUI()
             }
         }
     }
 
-    func handleMessage(_ data: Data) {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+    /// The car sends newline-delimited JSON. Buffer until '\n' so ACKs and
+    /// regular telemetry can never be lost when TCP coalesces or splits them.
+    private func consumeCarData(_ data: Data, from conn: NWConnection) {
+        let key = ObjectIdentifier(conn)
+        var buffer = carReceiveBuffers[key] ?? Data()
+        buffer.append(data)
+        let newline = Data([0x0A])
+        while let range = buffer.range(of: newline) {
+            let line = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
+            buffer.removeSubrange(buffer.startIndex...range.lowerBound)
+            guard !line.isEmpty,
+                  let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+            if json["fileAck"] != nil {
+                handleFileAck(json)
+            } else {
+                handleMessage(json)
+            }
+        }
+        carReceiveBuffers[key] = buffer
+    }
+
+    func handleMessage(_ json: [String: Any]) {
         lastCarRxTs = Date().timeIntervalSince1970
         if let speed = numericValue(in: json, keys: ["speed"]) {
             lastCarSpeed = max(0.0, speed)
@@ -1612,7 +1650,7 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         lastCarFuelPercent = numericValue(in: json, keys: ["fuelLevel", "fuel_level", "fuelPercent", "fuel_percent"])
         lastCarRangeKm = numericValue(in: json, keys: ["range", "rangeKm", "range_km", "remainingRange"])
         refreshUI()
-        broadcastPosition()
+        if !isUploadingFile { broadcastPosition() }
     }
 
     func pruneDeadConnections() {
@@ -1620,6 +1658,7 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         if lastCarRxTs > 0 && now - lastCarRxTs > 10 {
             for connection in connections {
                 connection.cancel()
+                carReceiveBuffers.removeValue(forKey: ObjectIdentifier(connection))
             }
             connections.removeAll()
             lastCarRxTs = 0
@@ -1665,6 +1704,9 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     // MARK: GPS broadcast
 
     func broadcastPosition() {
+        // Keep the TCP stream pure during a file transfer: the receiver reads
+        // the base64 payload as one contiguous run until its declared length.
+        guard !isUploadingFile else { return }
         guard !connections.isEmpty else { return }
         guard let loc = locManager.location, loc.coordinate.latitude != 0 else { return }
 
@@ -1713,6 +1755,10 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     // MARK: File upload to head unit
 
     @objc func pickFile() {
+        guard !isUploadingFile else {
+            showToast("正在上传文件，请稍候…")
+            return
+        }
         guard !connections.isEmpty else {
             showToast("未连接车机，无法上传")
             return
@@ -1732,48 +1778,124 @@ extension RelayViewController: UIDocumentPickerDelegate {
     }
 
     func uploadFile(_ url: URL) {
+        guard !isUploadingFile else {
+            showUploadMessage("正在上传文件，请稍候…")
+            return
+        }
         guard !connections.isEmpty else {
             showUploadMessage("未连接车机，无法上传")
             return
         }
+        guard let conn = connections.first else {
+            showUploadMessage("未连接车机，无法上传")
+            return
+        }
         showUploadMessage("读取文件…")
+        let scopedAccess = url.startAccessingSecurityScopedResource()
+        defer { if scopedAccess { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url) else {
             showUploadMessage("读取文件失败")
             return
         }
-        let fileName = url.lastPathComponent
+        // ':' is the header separator; control characters would break framing.
+        let cleanedName = url.lastPathComponent.components(separatedBy: CharacterSet(charactersIn: ":\r\n/\\"))
+            .filter { !$0.isEmpty }.joined(separator: "_")
+        let fileName = cleanedName.isEmpty ? "upload.bin" : cleanedName
         let fileSize = data.count
-        showUploadMessage("上传中：\(fileName)（\(fileSize) 字节）…")
-        let chunkSize = 4 * 1024 * 1024
         let base64 = data.base64EncodedString()
+        let chunkSize = 4 * 1024 * 1024
         let totalChunks = (base64.count + chunkSize - 1) / chunkSize
         let header = "FILE:\(fileName):\(fileSize):\(base64.count)\n"
-        guard let headerData = header.data(using: .utf8), let conn = connections.first else {
-            showUploadMessage("未连接车机，无法上传")
+        guard let headerData = header.data(using: .utf8) else {
+            showUploadMessage("上传失败：文件名编码错误")
             return
         }
-        conn.send(content: headerData, completion: .contentProcessed { [weak self] _ in
-            self?.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks,
-                             currentChunk: 0, conn: conn)
+
+        // Lock the stream before the first byte. From here until the ACK (or
+        // failure) broadcastPosition() will not interleave JSON into base64.
+        uploadAckTimeout?.cancel()
+        uploadAckTimeout = nil
+        pendingUploadName = fileName
+        pendingUploadExpectedSize = fileSize
+        pendingUploadConnection = conn
+        isUploadingFile = true
+        showUploadMessage("上传中：\(fileName)（\(fileSize) 字节）…")
+
+        conn.send(content: headerData, completion: .contentProcessed { [weak self] error in
+            guard let self = self else { return }
+            if let error = error {
+                self.finishFileUpload(success: false, message: "上传失败：\(error.localizedDescription)")
+                return
+            }
+            self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks,
+                            currentChunk: 0, conn: conn)
         })
     }
 
     func sendChunks(base64: String, chunkSize: Int, totalChunks: Int, currentChunk: Int, conn: NWConnection) {
+        guard isUploadingFile else { return }
         guard currentChunk < totalChunks else {
-            showUploadMessage("✓ 上传完成 → 车机 /sdcard/WirelessTransmission/")
+            showUploadMessage("发送完毕，等待车机保存确认…")
+            waitForFileAck()
             return
         }
         let start = currentChunk * chunkSize
         let end = min(start + chunkSize, base64.count)
         let chunk = String(base64[base64.index(base64.startIndex, offsetBy: start)..<base64.index(base64.startIndex, offsetBy: end)])
         guard let payload = chunk.data(using: .utf8) else {
-            showUploadMessage("上传失败：数据编码错误")
+            finishFileUpload(success: false, message: "上传失败：数据编码错误")
             return
         }
-        conn.send(content: payload, completion: .contentProcessed { [weak self] _ in
-            self?.showUploadMessage("上传中：\(currentChunk + 1)/\(totalChunks) 批…")
-            self?.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks,
-                             currentChunk: currentChunk + 1, conn: conn)
+        conn.send(content: payload, completion: .contentProcessed { [weak self] error in
+            guard let self = self else { return }
+            if let error = error {
+                self.finishFileUpload(success: false, message: "上传失败：\(error.localizedDescription)")
+                return
+            }
+            self.showUploadMessage("上传中：\(currentChunk + 1)/\(totalChunks) 批…")
+            self.sendChunks(base64: base64, chunkSize: chunkSize, totalChunks: totalChunks,
+                            currentChunk: currentChunk + 1, conn: conn)
         })
+    }
+
+    /// Wait for the bridge's explicit `{"fileAck":true,...}` confirmation.
+    /// Local socket write completion alone is NOT proof of a saved file.
+    private func waitForFileAck() {
+        uploadAckTimeout?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.isUploadingFile else { return }
+            self.finishFileUpload(success: false, message: "上传超时：未收到车机保存确认，请更新车机端 SomeIpbridge")
+        }
+        uploadAckTimeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30.0, execute: work)
+    }
+
+    private func handleFileAck(_ json: [String: Any]) {
+        guard isUploadingFile else { return }
+        let ok = (json["ok"] as? Bool) ?? false
+        let ackName = (json["name"] as? String) ?? ""
+        guard ok else {
+            let reason = (json["error"] as? String) ?? "未知错误"
+            finishFileUpload(success: false, message: "上传失败：车机未保存（\(reason)）")
+            return
+        }
+        let savedBytes = Int((numericValue(in: json, keys: ["savedBytes"]) ?? -1.0).rounded())
+        guard ackName == pendingUploadName, savedBytes == pendingUploadExpectedSize else {
+            finishFileUpload(success: false, message: "上传校验失败：车机保存的大小或文件名不一致")
+            return
+        }
+        finishFileUpload(success: true, message: "✓ 上传完成：车机已保存 \(ackName)（\(savedBytes) 字节）")
+    }
+
+    private func finishFileUpload(success: Bool, message: String) {
+        uploadAckTimeout?.cancel()
+        uploadAckTimeout = nil
+        pendingUploadConnection = nil
+        pendingUploadName = ""
+        pendingUploadExpectedSize = 0
+        isUploadingFile = false
+        showUploadMessage(message)
+        // Resume GPS JSON heartbeats immediately after the stream is clean.
+        broadcastPosition()
     }
 }

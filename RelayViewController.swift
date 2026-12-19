@@ -145,7 +145,7 @@ fileprivate struct DashboardSnapshot: Equatable {
     /// gear are real neutral starting values; data that needs future car APIs
     /// stays empty instead of showing invented numbers.
     static func standby() -> DashboardSnapshot {
-        DashboardSnapshot(speedKmh: 0, rpm: 0, gear: "D",
+        DashboardSnapshot(speedKmh: nil, rpm: nil, gear: nil,
                           fuelPercent: nil, rangeKm: nil, batteryVoltage: nil,
                           gpsAccuracyMeters: nil, headingDegrees: nil,
                           gpsLatitude: nil, gpsLongitude: nil,
@@ -222,7 +222,14 @@ private func dashDirectionName(_ degrees: Double) -> String {
 // MARK: - Tachometer + speedometer
 
 final class SpeedGaugeView: UIView {
-    fileprivate var state = GaugeState(speedKmh: 0, rpm: 0, gear: "D", isOnline: true)
+    fileprivate var state = GaugeState(speedKmh: nil, rpm: nil, gear: nil, isOnline: true)
+    // v2.30: smooth tach needle/band motion between telemetry updates.
+    private var targetRPM: Double?
+    private var displayedRPM: Double?
+    private var rpmAnimationFrom: Double = 0
+    private var rpmAnimationStartedAt: TimeInterval = 0
+    private var rpmAnimationTimer: Timer?
+    private let rpmAnimationDuration: TimeInterval = 0.32
     /// Outer radius in points. Set by the dashboard during layout.
     var radius: CGFloat = 0 {
         didSet { if oldValue != radius { setNeedsDisplay() } }
@@ -258,8 +265,58 @@ final class SpeedGaugeView: UIView {
     fileprivate func setState(_ newState: GaugeState) {
         guard newState != state else { return }
         state = newState
+        targetRPM = newState.rpm.map { max(0.0, min($0, maxRPM)) }
+        if let target = targetRPM {
+            let current = displayedRPM ?? 0.0
+            if abs(target - current) < 0.5 {
+                displayedRPM = target
+                stopRPMAnimation()
+            } else {
+                rpmAnimationFrom = current
+                rpmAnimationStartedAt = Date().timeIntervalSinceReferenceDate
+                startRPMAnimation()
+            }
+        } else {
+            displayedRPM = nil
+            stopRPMAnimation()
+        }
         updateAccessibility()
         setNeedsDisplay()
+    }
+
+    private func startRPMAnimation() {
+        guard rpmAnimationTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            self?.advanceRPMAnimation()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        rpmAnimationTimer = timer
+    }
+
+    private func stopRPMAnimation() {
+        rpmAnimationTimer?.invalidate()
+        rpmAnimationTimer = nil
+    }
+
+    private func advanceRPMAnimation() {
+        guard let target = targetRPM else {
+            stopRPMAnimation()
+            return
+        }
+        let elapsed = Date().timeIntervalSinceReferenceDate - rpmAnimationStartedAt
+        let t = max(0.0, min(1.0, elapsed / rpmAnimationDuration))
+        // Ease-out cubic: quick initial needle response, soft settle.
+        let eased = 1.0 - pow(1.0 - t, 3.0)
+        displayedRPM = rpmAnimationFrom + (target - rpmAnimationFrom) * eased
+        if t >= 1.0 {
+            displayedRPM = target
+            stopRPMAnimation()
+        }
+        setNeedsDisplay()
+    }
+
+    deinit {
+        rpmAnimationTimer?.invalidate()
     }
 
     private func updateAccessibility() {
@@ -297,7 +354,9 @@ final class SpeedGaugeView: UIView {
             context.restoreGState()
         }
 
-        let activeRPM = state.rpm.map { max(0.0, min($0, maxRPM)) }
+        let activeRPM = targetRPM.map { _ in
+            max(0.0, min(displayedRPM ?? 0.0, maxRPM))
+        }
         let progressAngle: CGFloat = {
             guard let value = activeRPM else { return startAngle }
             return startAngle + sweepAngle * CGFloat(value / maxRPM)
@@ -537,8 +596,8 @@ final class SpeedGaugeView: UIView {
                          at: CGPoint(x: center.x, y: center.y + 126.0 * k))
 
         let rpmText: String
-        if let rpm = state.rpm, rpm.isFinite {
-            rpmText = String(format: "%.0f", max(0.0, rpm))
+        if let displayed = displayedRPM, displayed.isFinite, targetRPM != nil {
+            rpmText = String(format: "%.0f", max(0.0, displayed))
         } else {
             rpmText = "--"
         }
@@ -559,6 +618,7 @@ final class SpeedGaugeView: UIView {
 private enum MetricIconKind {
     case accuracy
     case heading
+    case voltage
     case port
 }
 
@@ -737,25 +797,27 @@ final class DashboardCardView: UIView {
         let stateSize = stateText.size()
         stateText.draw(at: CGPoint(x: 94.0 * c, y: y - stateSize.height / 2.0))
 
-        // v2.29: live vehicle voltage from the car bridge, right-aligned in the
-        // header. Missing data stays an honest "--"; no fabricated reading.
-        let voltageString: String
-        if let volts = snapshot.batteryVoltage, volts.isFinite, volts > 0 {
-            voltageString = String(format: "%.1f V", volts)
-        } else {
-            voltageString = "--"
-        }
-        let voltageLine = NSMutableAttributedString(string: "电压 ", attributes: [
-            .font: UIFont.systemFont(ofSize: 32.0 * c, weight: .regular),
-            .foregroundColor: palette.secondary
-        ])
-        voltageLine.append(NSAttributedString(string: voltageString, attributes: [
-            .font: roundedFont(40.0 * c, weight: .medium),
-            .foregroundColor: snapshot.batteryVoltage == nil ? palette.secondary : palette.white
-        ]))
-        let voltageSize = voltageLine.size()
-        voltageLine.draw(at: CGPoint(x: size.width - 62.0 * c - voltageSize.width,
-                                     y: y - voltageSize.height / 2.0))
+        // v2.30: port number moved here with a small RJ45-style icon. Voltage
+        // now lives in the third primary metric column below the tachometer.
+        let portText = snapshot.portText.isEmpty ? "--" : snapshot.portText
+        let portFont = roundedFont(40.0 * c, weight: .medium)
+        let portAttributes: [NSAttributedString.Key: Any] = [
+            .font: portFont,
+            .foregroundColor: palette.white
+        ]
+        let portString = NSAttributedString(string: portText, attributes: portAttributes)
+        let portSize = portString.size()
+        let iconScale = c * 0.64
+        let iconWidth = 44.0 * iconScale
+        let iconGap = 8.0 * c
+        let groupWidth = iconWidth + iconGap + portSize.width
+        let groupRight = size.width - 62.0 * c
+        let groupLeft = groupRight - groupWidth
+        drawMetricIcon(kind: .port,
+                       center: CGPoint(x: groupLeft + iconWidth / 2.0, y: y),
+                       c: iconScale, color: palette.secondary)
+        portString.draw(at: CGPoint(x: groupLeft + iconWidth + iconGap,
+                                    y: y - portSize.height / 2.0))
     }
 
     private func drawMetrics(_ context: CGContext, size: CGSize, layout: CardLayout) {
@@ -764,8 +826,8 @@ final class DashboardCardView: UIView {
         let iconBox: CGFloat = 44.0 * c
         let iconGap: CGFloat = 10.0 * c
         let titleFont = UIFont.systemFont(ofSize: 35.0 * c, weight: .regular)
-        let titles = ["定位精度", "航向", "端口号"]
-        let kinds: [MetricIconKind] = [.accuracy, .heading, .port]
+        let titles = ["定位精度", "航向", "电压"]
+        let kinds: [MetricIconKind] = [.accuracy, .heading, .voltage]
         let numericFont = roundedFont(65.0 * c, weight: .medium)
         let unitFont = roundedFont(41.0 * c, weight: .regular)
 
@@ -807,11 +869,19 @@ final class DashboardCardView: UIView {
             headingText = "--"
         }
 
-        let hasPort = !snapshot.portText.isEmpty
-        let numbers = [accuracyText, headingText, snapshot.portText.isEmpty ? "--" : snapshot.portText]
-        // Accuracy keeps its metre unit; heading/port have no extra unit text.
-        let units = ["m", "", ""]
-        let available = [hasAccuracy, hasHeading, hasPort]
+        let hasVoltage: Bool
+        let voltageText: String
+        if let volts = snapshot.batteryVoltage, volts.isFinite, volts > 0 {
+            hasVoltage = true
+            voltageText = String(format: "%.1f", volts)
+        } else {
+            hasVoltage = false
+            voltageText = "--"
+        }
+        let numbers = [accuracyText, headingText, voltageText]
+        // Accuracy metres and voltage volts; heading is a direction name.
+        let units = ["m", "", "V"]
+        let available = [hasAccuracy, hasHeading, hasVoltage]
 
         for index in 0..<3 {
             let columnCenter = size.width * columns[index]
@@ -885,6 +955,26 @@ final class DashboardCardView: UIView {
             context.fillPath()
             context.addPath(arrow.cgPath)
             context.strokePath()
+
+        case .voltage:
+            // Battery outline with terminal and a lightning bolt inside.
+            let body = UIBezierPath(roundedRect: rect(2.0, 10.0, 36.0, 24.0), cornerRadius: 4.5 * c)
+            context.addPath(body.cgPath)
+            context.strokePath()
+            let terminal = UIBezierPath(roundedRect: rect(38.0, 16.0, 4.5, 12.0), cornerRadius: 1.8 * c)
+            context.setFillColor(color.cgColor)
+            context.addPath(terminal.cgPath)
+            context.fillPath()
+            let bolt = UIBezierPath()
+            bolt.move(to: point(22.0, 12.0))
+            bolt.addLine(to: point(12.0, 24.5))
+            bolt.addLine(to: point(20.0, 24.5))
+            bolt.addLine(to: point(17.5, 32.5))
+            bolt.addLine(to: point(29.0, 20.0))
+            bolt.addLine(to: point(21.0, 20.0))
+            bolt.close()
+            context.addPath(bolt.cgPath)
+            context.fillPath()
 
         case .port:
             // Relay port: an RJ45-style socket with four contact pins.
@@ -1688,7 +1778,7 @@ final class ResumableFileUploader {
 // MARK: - Relay view controller
 
 final class RelayViewController: UIViewController, CLLocationManagerDelegate {
-    static let relayVersion = "v2.29"
+    static let relayVersion = "v2.30"
     static let relayTCPPort: NWEndpoint.Port = 8888
     static let relayPortText = "8888"
 

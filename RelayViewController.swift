@@ -55,6 +55,10 @@ private struct DashboardPalette {
     var white: UIColor { pick(0xF5F8FB, 0x152831) }
     var secondary: UIColor { pick(0xA2ADB8, 0x5C6F7B) }
     var headerDisconnected: UIColor { pick(0x7B8791, 0x81929D) }
+    // Blinking car-connection status dot: green when connected, red otherwise.
+    var statusConnectedDot: UIColor { pick(0x3DE58C, 0x0FAE70) }
+    var statusDisconnectedDot: UIColor { pick(0xFF5D62, 0xDC3F46) }
+    var statusDisconnectedText: UIColor { pick(0xFF8B8D, 0xB93C38) }
     var divider: UIColor { pick(0x32373B, 0xD4DEE3) }
     var offlineDot: UIColor { pick(0x5D6974, 0x90A2AD) }
     var barOff: UIColor { pick(0x31363A, 0xD3DDE2) }
@@ -117,25 +121,27 @@ fileprivate struct DashboardSnapshot: Equatable {
     var speedKmh: Double?
     var rpm: Double?
     var gear: String?
-    var coolantC: Double?
-    var voltage: Double?
-    var fuelPer100: Double?
     var fuelPercent: Double?
     var rangeKm: Double?
+    var gpsAccuracyMeters: Double?
+    var headingDegrees: Double?
+    var portText: String
     var connectionText: String
+    var isConnected: Bool
+    /// Drives the accent colour of the simulated/live gauge itself.  It is
+    /// separate from `isConnected`, which is always the real socket state.
     var isOnline: Bool
 }
 
 private enum DemoDriveMode: Int, CaseIterable {
-    case idle = 0
-    case cruise
-    case sprint
-    case missing
-    case offline
+    // Raw value 0 is the "上传文件" action in the bottom bar, not a mode.
+    case cruise = 1
+    case sprint = 2
+    case missing = 3
+    case offline = 4
 
     var title: String {
         switch self {
-        case .idle: return "怠速"
         case .cruise: return "巡航"
         case .sprint: return "提速"
         case .missing: return "缺项"
@@ -144,29 +150,35 @@ private enum DemoDriveMode: Int, CaseIterable {
     }
 
     /// Preview data used only while no live car data is arriving.  The landing
-    /// state is the supplied reference: 93 km/h, D6, 2275 rpm, 90°C, 14.0 V.
+    /// state is the supplied reference: 93 km/h, D6, 2275 rpm.  The three
+    /// lower metrics are live system readings filled in by refreshUI(), not
+    /// simulated vehicle data.
     static func snapshot(for mode: DemoDriveMode) -> DashboardSnapshot {
         switch mode {
-        case .idle:
-            return DashboardSnapshot(speedKmh: 0, rpm: 760, gear: "D1", coolantC: 88,
-                                     voltage: 14.2, fuelPer100: 0.9, fuelPercent: 62, rangeKm: 426,
-                                     connectionText: "模拟连接", isOnline: true)
         case .cruise:
-            return DashboardSnapshot(speedKmh: 93, rpm: 2275, gear: "D6", coolantC: 90,
-                                     voltage: 14.0, fuelPer100: 6.3, fuelPercent: 62, rangeKm: 426,
-                                     connectionText: "模拟连接", isOnline: true)
+            return DashboardSnapshot(speedKmh: 93, rpm: 2275, gear: "D6",
+                                     fuelPercent: 62, rangeKm: 426,
+                                     gpsAccuracyMeters: nil, headingDegrees: nil,
+                                     portText: "8888", connectionText: "已经断开",
+                                     isConnected: false, isOnline: true)
         case .sprint:
-            return DashboardSnapshot(speedKmh: 126, rpm: 3560, gear: "D7", coolantC: 94,
-                                     voltage: 13.8, fuelPer100: 12.8, fuelPercent: 61, rangeKm: 418,
-                                     connectionText: "模拟连接", isOnline: true)
+            return DashboardSnapshot(speedKmh: 126, rpm: 3560, gear: "D7",
+                                     fuelPercent: 61, rangeKm: 418,
+                                     gpsAccuracyMeters: nil, headingDegrees: nil,
+                                     portText: "8888", connectionText: "已经断开",
+                                     isConnected: false, isOnline: true)
         case .missing:
-            return DashboardSnapshot(speedKmh: 47, rpm: 1480, gear: "D4", coolantC: nil,
-                                     voltage: 13.9, fuelPer100: nil, fuelPercent: 41, rangeKm: nil,
-                                     connectionText: "模拟连接", isOnline: true)
+            return DashboardSnapshot(speedKmh: 47, rpm: 1480, gear: "D4",
+                                     fuelPercent: nil, rangeKm: nil,
+                                     gpsAccuracyMeters: nil, headingDegrees: nil,
+                                     portText: "8888", connectionText: "已经断开",
+                                     isConnected: false, isOnline: true)
         case .offline:
-            return DashboardSnapshot(speedKmh: nil, rpm: nil, gear: nil, coolantC: nil,
-                                     voltage: nil, fuelPer100: nil, fuelPercent: nil, rangeKm: nil,
-                                     connectionText: "已断开", isOnline: false)
+            return DashboardSnapshot(speedKmh: nil, rpm: nil, gear: nil,
+                                     fuelPercent: nil, rangeKm: nil,
+                                     gpsAccuracyMeters: nil, headingDegrees: nil,
+                                     portText: "8888", connectionText: "已经断开",
+                                     isConnected: false, isOnline: false)
         }
     }
 }
@@ -208,6 +220,14 @@ private func dashClipToArc(_ context: CGContext, center: CGPoint, radius: CGFloa
 private func dashDrawCentered(_ text: NSAttributedString, at center: CGPoint) {
     let size = text.size()
     text.draw(at: CGPoint(x: center.x - size.width / 2.0, y: center.y - size.height / 2.0))
+}
+
+private func dashDirectionName(_ degrees: Double) -> String {
+    let directions = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"]
+    var value = degrees.truncatingRemainder(dividingBy: 360.0)
+    if value < 0 { value += 360.0 }
+    let index = Int((value + 22.5) / 45.0) % directions.count
+    return directions[index]
 }
 
 // MARK: - Tachometer + speedometer
@@ -548,9 +568,9 @@ final class SpeedGaugeView: UIView {
 // MARK: - Dashboard card (static chrome, header, metrics, fuel)
 
 private enum MetricIconKind {
-    case coolant
-    case battery
-    case droplet
+    case accuracy
+    case heading
+    case port
 }
 
 private struct CardLayout {
@@ -561,13 +581,14 @@ private struct CardLayout {
     let dividerY: CGFloat
     let titleY: CGFloat
     let valueY: CGFloat
-    let pagerY: CGFloat
+    let gpsTagY: CGFloat
     let fuelY: CGFloat
 }
 
 final class DashboardCardView: UIView {
     let gaugeView = SpeedGaugeView()
     let detailsButton = UIButton(type: .custom)
+    private let statusDot = UIView()
 
     private var snapshot = DemoDriveMode.snapshot(for: .cruise)
     private var lastApplied: DashboardSnapshot?
@@ -581,6 +602,11 @@ final class DashboardCardView: UIView {
 
         gaugeView.isUserInteractionEnabled = false
         addSubview(gaugeView)
+
+        statusDot.isUserInteractionEnabled = false
+        statusDot.layer.shadowOffset = .zero
+        addSubview(statusDot)
+        updateStatusDotAppearance()
 
         detailsButton.backgroundColor = .clear
         detailsButton.accessibilityLabel = "车况详情"
@@ -597,6 +623,7 @@ final class DashboardCardView: UIView {
         super.traitCollectionDidChange(previousTraitCollection)
         if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
             gaugeView.setNeedsDisplay()
+            updateStatusDotAppearance()
             setNeedsDisplay()
         }
     }
@@ -607,7 +634,34 @@ final class DashboardCardView: UIView {
         snapshot = newSnapshot
         gaugeView.setState(GaugeState(speedKmh: newSnapshot.speedKmh, rpm: newSnapshot.rpm,
                                       gear: newSnapshot.gear, isOnline: newSnapshot.isOnline))
+        updateStatusDotAppearance()
         setNeedsDisplay()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { startStatusBlink() }
+    }
+
+    /// Green for a real connection, red for disconnected. The opacity pulse is
+    /// added to the view's layer below, so the glow blinks together with it.
+    private func updateStatusDotAppearance() {
+        let color = snapshot.isConnected ? palette.statusConnectedDot : palette.statusDisconnectedDot
+        statusDot.backgroundColor = color
+        statusDot.layer.shadowColor = color.cgColor
+        statusDot.layer.shadowOpacity = palette.useLight ? 0.46 : 0.86
+    }
+
+    private func startStatusBlink() {
+        statusDot.layer.removeAnimation(forKey: "statusDotBlink")
+        let blink = CABasicAnimation(keyPath: "opacity")
+        blink.fromValue = 1.0
+        blink.toValue = 0.18
+        blink.duration = 0.72
+        blink.autoreverses = true
+        blink.repeatCount = Float.infinity
+        blink.timingFunction = CAMediaTimingFunction(name: .easeInOut)
+        statusDot.layer.add(blink, forKey: "statusDotBlink")
     }
 
     private func makeLayout(for size: CGSize) -> CardLayout {
@@ -619,7 +673,7 @@ final class DashboardCardView: UIView {
                           dividerY: size.height * 0.657,
                           titleY: size.height * 0.724,
                           valueY: size.height * 0.775,
-                          pagerY: size.height * 0.834,
+                          gpsTagY: size.height * 0.834,
                           fuelY: size.height * 0.940)
     }
 
@@ -630,6 +684,11 @@ final class DashboardCardView: UIView {
         gaugeView.radius = layout.radius
         gaugeView.frame = CGRect(x: layout.center.x - side / 2.0, y: layout.center.y - side / 2.0,
                                  width: side, height: side)
+        let dotRadius = 9.5 * layout.c
+        statusDot.frame = CGRect(x: 67.0 * layout.c - dotRadius, y: layout.headerY - dotRadius,
+                                 width: dotRadius * 2.0, height: dotRadius * 2.0)
+        statusDot.layer.cornerRadius = dotRadius
+        statusDot.layer.shadowRadius = 7.0 * layout.c
         detailsButton.frame = CGRect(x: bounds.width * 0.64, y: layout.headerY - 26.0 * layout.c,
                                      width: bounds.width * 0.36, height: 52.0 * layout.c)
         setNeedsDisplay()
@@ -649,7 +708,7 @@ final class DashboardCardView: UIView {
         drawCardChrome(context, size: size, layout: layout)
         drawHeader(context, size: size, layout: layout)
         drawMetrics(context, size: size, layout: layout)
-        drawPager(context, size: size, layout: layout)
+        drawGPSTag(context, size: size, layout: layout)
         drawFuelRow(context, size: size, layout: layout)
     }
 
@@ -685,35 +744,15 @@ final class DashboardCardView: UIView {
     private func drawHeader(_ context: CGContext, size: CGSize, layout: CardLayout) {
         let c = layout.c
         let y = layout.headerY
-        let dotCenter = CGPoint(x: 67.0 * c, y: y)
-        let dotRadius = 8.5 * c
-        let dotColor = snapshot.isOnline ? palette.accent : palette.offlineDot
-        context.saveGState()
-        if snapshot.isOnline {
-            context.setShadow(offset: .zero, blur: 8.0 * c, color: palette.accent.withAlphaComponent(0.75).cgColor)
-        }
-        context.setFillColor(dotColor.cgColor)
-        context.fillEllipse(in: CGRect(x: dotCenter.x - dotRadius, y: dotCenter.y - dotRadius,
-                                       width: dotRadius * 2.0, height: dotRadius * 2.0))
-        context.restoreGState()
-
-        // OBD is heavier and brighter than the connection state beside it.
-        let obdFont = roundedFont(41.0 * c, weight: .bold)
-        let obd = NSAttributedString(string: "OBD", attributes: [
-            .font: obdFont,
-            .foregroundColor: snapshot.isOnline ? palette.white : palette.secondary
-        ])
-        let obdSize = obd.size()
-        let obdX = 94.0 * c
-        obd.draw(at: CGPoint(x: obdX, y: y - obdSize.height / 2.0))
-
-        let stateFont = UIFont.systemFont(ofSize: 35.0 * c, weight: .regular)
+        // Top-left status has no text prefix. Its coloured dot is the
+        // blinking layer-backed statusDot managed by DashboardCardView.
+        let stateFont = UIFont.systemFont(ofSize: 38.0 * c, weight: .medium)
         let stateText = NSAttributedString(string: snapshot.connectionText, attributes: [
             .font: stateFont,
-            .foregroundColor: snapshot.isOnline ? palette.secondary : palette.headerDisconnected
+            .foregroundColor: snapshot.isConnected ? palette.white : palette.statusDisconnectedText
         ])
         let stateSize = stateText.size()
-        stateText.draw(at: CGPoint(x: obdX + obdSize.width + 17.0 * c, y: y - stateSize.height / 2.0))
+        stateText.draw(at: CGPoint(x: 94.0 * c, y: y - stateSize.height / 2.0))
 
         // "车况详情" and the hand-drawn expand arrows, right aligned together.
         let detailFont = UIFont.systemFont(ofSize: 35.0 * c, weight: .regular)
@@ -766,8 +805,8 @@ final class DashboardCardView: UIView {
         let iconBox: CGFloat = 44.0 * c
         let iconGap: CGFloat = 10.0 * c
         let titleFont = UIFont.systemFont(ofSize: 35.0 * c, weight: .regular)
-        let titles = ["水温", "电瓶电压", "瞬时油耗"]
-        let kinds: [MetricIconKind] = [.coolant, .battery, .droplet]
+        let titles = ["定位精度", "航向", "端口号"]
+        let kinds: [MetricIconKind] = [.accuracy, .heading, .port]
         let numericFont = roundedFont(65.0 * c, weight: .medium)
         let unitFont = roundedFont(41.0 * c, weight: .regular)
 
@@ -783,11 +822,38 @@ final class DashboardCardView: UIView {
         context.strokePath()
         context.restoreGState()
 
-        let numbers = [formatted(snapshot.coolantC, decimals: 0),
-                       formatted(snapshot.voltage, decimals: 1),
-                       formatted(snapshot.fuelPer100, decimals: 1)]
-        let units = ["°C", "V", "L/100 km"]
-        let available = [snapshot.coolantC != nil, snapshot.voltage != nil, snapshot.fuelPer100 != nil]
+        // These three readings are live device/relay information, never demo
+        // telemetry.  They update in refreshUI() every half second.
+        let hasAccuracy: Bool
+        let accuracyText: String
+        if let accuracy = snapshot.gpsAccuracyMeters, accuracy.isFinite, accuracy > 0 {
+            hasAccuracy = true
+            let decimals = accuracy < 100 ? 1 : 0
+            accuracyText = "±" + String(format: "%.\(decimals)f", accuracy)
+        } else {
+            hasAccuracy = false
+            accuracyText = "--"
+        }
+
+        let hasHeading: Bool
+        let headingText: String
+        let headingUnit: String
+        if let heading = snapshot.headingDegrees, heading.isFinite {
+            hasHeading = true
+            var normalized = heading.truncatingRemainder(dividingBy: 360.0)
+            if normalized < 0 { normalized += 360.0 }
+            headingText = String(format: "%.0f", normalized)
+            headingUnit = "° " + dashDirectionName(normalized)
+        } else {
+            hasHeading = false
+            headingText = "--"
+            headingUnit = "°"
+        }
+
+        let hasPort = !snapshot.portText.isEmpty
+        let numbers = [accuracyText, headingText, snapshot.portText.isEmpty ? "--" : snapshot.portText]
+        let units = ["m", headingUnit, "TCP"]
+        let available = [hasAccuracy, hasHeading, hasPort]
 
         for index in 0..<3 {
             let columnCenter = size.width * columns[index]
@@ -833,80 +899,74 @@ final class DashboardCardView: UIView {
         context.setLineJoin(.round)
 
         switch kind {
-        case .coolant:
-            // Thermometer stem.
-            let stem = UIBezierPath(roundedRect: rect(15.0, 3.0, 10.0, 25.0), cornerRadius: 5.0 * c)
-            context.addPath(stem.cgPath); context.strokePath()
-            // Small temperature ticks on the right of the stem.
+        case .accuracy:
+            // GPS accuracy: crosshair with a solid centre point.
+            let ring = UIBezierPath(ovalIn: rect(7.5, 7.5, 29.0, 29.0))
+            context.addPath(ring.cgPath); context.strokePath()
             let ticks = UIBezierPath()
-            ticks.move(to: point(26.0, 11.0)); ticks.addLine(to: point(31.0, 11.0))
-            ticks.move(to: point(26.0, 17.0)); ticks.addLine(to: point(30.0, 17.0))
+            ticks.move(to: point(22.0, 1.5)); ticks.addLine(to: point(22.0, 6.0))
+            ticks.move(to: point(22.0, 38.0)); ticks.addLine(to: point(22.0, 42.5))
+            ticks.move(to: point(1.5, 22.0)); ticks.addLine(to: point(6.0, 22.0))
+            ticks.move(to: point(38.0, 22.0)); ticks.addLine(to: point(42.5, 22.0))
             context.addPath(ticks.cgPath); context.strokePath()
-            // Two coolant waves below.
-            for (baseline, amplitude) in [(31.0, 4.2), (37.4, 3.5)] {
-                let wave = UIBezierPath()
-                wave.move(to: point(2.0, CGFloat(baseline)))
-                wave.addCurve(to: point(22.0, CGFloat(baseline)),
-                              controlPoint1: point(8.0, CGFloat(baseline - amplitude)),
-                              controlPoint2: point(16.0, CGFloat(baseline - amplitude)))
-                wave.addCurve(to: point(42.0, CGFloat(baseline)),
-                              controlPoint1: point(28.0, CGFloat(baseline + amplitude)),
-                              controlPoint2: point(36.0, CGFloat(baseline + amplitude)))
-                context.addPath(wave.cgPath); context.strokePath()
+            context.setFillColor(color.cgColor)
+            context.fillEllipse(in: rect(19.0, 19.0, 6.0, 6.0))
+
+        case .heading:
+            // Heading: a navigation dart pointing north-east.
+            let arrow = UIBezierPath()
+            arrow.move(to: point(36.0, 8.0))
+            arrow.addLine(to: point(12.5, 18.5))
+            arrow.addLine(to: point(20.5, 23.0))
+            arrow.addLine(to: point(25.5, 36.0))
+            arrow.close()
+            context.addPath(arrow.cgPath)
+            context.setFillColor(color.withAlphaComponent(0.14).cgColor)
+            context.fillPath()
+            context.addPath(arrow.cgPath)
+            context.strokePath()
+
+        case .port:
+            // Relay port: an RJ45-style socket with four contact pins.
+            let socket = UIBezierPath(roundedRect: rect(4.5, 11.0, 35.0, 23.0), cornerRadius: 3.5 * c)
+            context.addPath(socket.cgPath); context.strokePath()
+            let pins = UIBezierPath()
+            for x in [12.5, 19.0, 25.0, 31.5] as [CGFloat] {
+                pins.move(to: point(x, 20.0)); pins.addLine(to: point(x, 27.0))
             }
-
-        case .battery:
-            // Main battery shell with two top contacts.
-            let body = UIBezierPath(roundedRect: rect(4.5, 10.0, 33.0, 25.0), cornerRadius: 3.0 * c)
-            context.addPath(body.cgPath); context.strokePath()
-            let contacts = UIBezierPath()
-            contacts.move(to: point(11.0, 5.5)); contacts.addLine(to: point(17.0, 5.5))
-            contacts.move(to: point(27.0, 5.5)); contacts.addLine(to: point(33.0, 5.5))
-            context.addPath(contacts.cgPath); context.strokePath()
-            // Minus on the left, plus on the right.
-            let symbols = UIBezierPath()
-            symbols.move(to: point(11.0, 22.0)); symbols.addLine(to: point(19.0, 22.0))
-            symbols.move(to: point(25.0, 22.0)); symbols.addLine(to: point(34.0, 22.0))
-            symbols.move(to: point(29.5, 17.5)); symbols.addLine(to: point(29.5, 26.5))
-            context.addPath(symbols.cgPath); context.strokePath()
-
-        case .droplet:
-            let drop = UIBezierPath()
-            drop.move(to: point(22.0, 3.0))
-            drop.addCurve(to: point(7.0, 28.5), controlPoint1: point(18.0, 11.5), controlPoint2: point(7.0, 20.0))
-            drop.addCurve(to: point(22.0, 42.0), controlPoint1: point(7.0, 35.4), controlPoint2: point(13.0, 42.0))
-            drop.addCurve(to: point(37.5, 28.5), controlPoint1: point(31.0, 42.0), controlPoint2: point(37.5, 35.4))
-            drop.addCurve(to: point(22.0, 3.0), controlPoint1: point(37.5, 20.0), controlPoint2: point(26.0, 11.5))
-            drop.close()
-            context.addPath(drop.cgPath); context.strokePath()
-            let shine = UIBezierPath()
-            shine.move(to: point(15.0, 29.0))
-            shine.addCurve(to: point(21.5, 35.0), controlPoint1: point(15.0, 32.6), controlPoint2: point(17.7, 35.0))
-            context.addPath(shine.cgPath); context.strokePath()
+            context.addPath(pins.cgPath); context.strokePath()
         }
         context.restoreGState()
     }
 
-    private func drawPager(_ context: CGContext, size: CGSize, layout: CardLayout) {
+    /// Replaces the three pager dots with a compact "GPS" section marker.
+    /// Its dot is tinted only when Core Location currently has a fix.
+    private func drawGPSTag(_ context: CGContext, size: CGSize, layout: CardLayout) {
         let c = layout.c
-        let spacing = 89.0 * c
-        let y = layout.pagerY
-        let firstCenter = CGPoint(x: size.width / 2 - spacing, y: y)
-        let pillW = 47.0 * c
-        let pillH = 15.0 * c
+        let y = layout.gpsTagY
+        let hasFix = snapshot.gpsAccuracyMeters != nil
+        let color = hasFix ? palette.accent : palette.secondary
+        let text = NSAttributedString(string: "GPS", attributes: [
+            .font: roundedFont(36.0 * c, weight: .bold),
+            .foregroundColor: color,
+            .kern: 2.0 * c
+        ])
+        let textSize = text.size()
+        let dotRadius = 4.2 * c
+        let gap = 7.5 * c
+        let totalWidth = dotRadius * 2.0 + gap + textSize.width
+        let groupLeft = size.width / 2.0 - totalWidth / 2.0
+        let dotCenter = CGPoint(x: groupLeft + dotRadius, y: y)
+
         context.saveGState()
-        context.setFillColor(palette.white.cgColor)
-        let pill = UIBezierPath(roundedRect: CGRect(x: firstCenter.x - pillW / 2.0, y: y - pillH / 2.0,
-                                                    width: pillW, height: pillH),
-                                cornerRadius: pillH / 2.0)
-        context.addPath(pill.cgPath); context.fillPath()
-        context.setFillColor(palette.dotOff.cgColor)
-        let r = 7.25 * c
-        for offset in [CGFloat(0.0), spacing] {
-            let dotCenter = CGPoint(x: size.width / 2 + offset, y: y)
-            context.fillEllipse(in: CGRect(x: dotCenter.x - r, y: dotCenter.y - r, width: r * 2.0, height: r * 2.0))
+        if hasFix {
+            context.setShadow(offset: .zero, blur: 5.0 * c, color: palette.accent.withAlphaComponent(0.7).cgColor)
         }
+        context.setFillColor((hasFix ? palette.accent : palette.offlineDot).cgColor)
+        context.fillEllipse(in: CGRect(x: dotCenter.x - dotRadius, y: dotCenter.y - dotRadius,
+                                       width: dotRadius * 2.0, height: dotRadius * 2.0))
         context.restoreGState()
+        text.draw(at: CGPoint(x: groupLeft + dotRadius * 2.0 + gap, y: y - textSize.height / 2.0))
     }
 
     private func drawFuelRow(_ context: CGContext, size: CGSize, layout: CardLayout) {
@@ -1039,7 +1099,8 @@ final class DashboardCardView: UIView {
 // MARK: - Mode tab bar
 
 final class ModeTabBar: UIView {
-    private let titles = ["怠速", "巡航", "提速", "缺项", "断开"]
+    // Index 0 is an action ("上传文件"); indexes 1...4 are preview modes.
+    private let titles = ["上传文件", "巡航", "提速", "缺项", "断开"]
     private var buttons: [UIButton] = []
     var onSelect: ((Int) -> Void)?
     var selectedIndex: Int = 1 {
@@ -1085,6 +1146,11 @@ final class ModeTabBar: UIView {
     }
 
     @objc private func tabTapped(_ sender: UIButton) {
+        if sender.tag == 0 {
+            // Upload is an action rather than a mode: keep the current pill.
+            onSelect?(0)
+            return
+        }
         selectedIndex = sender.tag
         onSelect?(sender.tag)
     }
@@ -1100,7 +1166,8 @@ final class ModeTabBar: UIView {
         let s = metrics().scale
         for (index, button) in buttons.enumerated() {
             let selected = index == selectedIndex
-            let fontSize = 44.0 * s
+            // The four-character upload action gets a little extra breathing room.
+            let fontSize = (index == 0 ? 41.0 : 44.0) * s
             let font = UIFont.systemFont(ofSize: fontSize, weight: selected ? .medium : .regular)
             button.titleLabel?.font = font
             button.setTitleColor(selected ? palette.white : palette.secondary, for: .normal)
@@ -1163,6 +1230,8 @@ final class ModeTabBar: UIView {
 
 final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     static let relayVersion = "v2.18"
+    static let relayTCPPort: NWEndpoint.Port = 8888
+    static let relayPortText = "8888"
 
     // Dashboard views.
     private let dashboardCard = DashboardCardView()
@@ -1187,14 +1256,10 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     var lastCarSpeed: Double = 0.0
     var lastCarRxTs: TimeInterval = 0
 
-    // Extended telemetry is optional. The existing car protocol only sends
-    // speed + gyroZ; if a future bridge adds these keys they display live,
-    // otherwise those fields stay honest ("--") while connected.
+    // Optional telemetry beyond the existing speed + gyroZ protocol. Missing
+    // keys stay honest ("--") while the speed remains live.
     private var lastCarRPM: Double?
     private var lastCarGear: String?
-    private var lastCarCoolant: Double?
-    private var lastCarVoltage: Double?
-    private var lastCarFuelPer100: Double?
     private var lastCarFuelPercent: Double?
     private var lastCarRangeKm: Double?
 
@@ -1292,7 +1357,12 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
 
         tabBar.selectedIndex = selectedDemoMode.rawValue
         tabBar.onSelect = { [weak self] index in
-            guard let self = self, let mode = DemoDriveMode(rawValue: index) else { return }
+            guard let self = self else { return }
+            if index == 0 {
+                self.pickFile()
+                return
+            }
+            guard let mode = DemoDriveMode(rawValue: index) else { return }
             self.selectedDemoMode = mode
             self.refreshUI()
             if self.isLiveTelemetry(now: Date().timeIntervalSince1970) {
@@ -1364,24 +1434,30 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     private func detailsMessage() -> String {
         let now = Date().timeIntervalSince1970
         let live = isLiveTelemetry(now: now)
+        let connected = !connections.isEmpty
         var lines: [String] = []
 
-        if live {
-            lines.append("OBD：实时连接（车机 TCP 8888）")
+        if connected && live {
+            lines.append("车机：已连接 · 实时数据")
+        } else if connected {
+            lines.append("车机：已连接 · 等待实时数据（当前为「\(selectedDemoMode.title)」预览）")
         } else if selectedDemoMode == .offline {
-            lines.append("OBD：已断开（当前为离线预览）")
-        } else if connections.isEmpty {
-            lines.append("OBD：模拟连接 ·「\(selectedDemoMode.title)」预览，等待车机")
+            lines.append("车机：已经断开（当前为离线预览，等待车机）")
         } else {
-            lines.append("OBD：车机已连接，等待数据 · 当前为「\(selectedDemoMode.title)」预览")
+            lines.append("车机：已经断开（当前为「\(selectedDemoMode.title)」模拟预览，等待车机）")
         }
         lines.append("中继：\(serverStateText)")
+        lines.append("TCP 端口：\(RelayViewController.relayPortText)")
         lines.append("本机 IP：\(getLocalIp())")
 
         if let loc = locManager.location, loc.coordinate.latitude != 0 {
-            let heading = loc.course >= 0 ? loc.course : (lastHeading >= 0 ? lastHeading : 0)
             lines.append(String(format: "GPS：%.5f, %.5f", loc.coordinate.latitude, loc.coordinate.longitude))
-            lines.append(String(format: "精度：±%.1f 米 · 航向：%.0f°%@", loc.horizontalAccuracy, heading, degToDir(heading)))
+            let accuracyText = currentGPSAccuracy().map { String(format: "±%.1f 米", $0) } ?? "--"
+            if let heading = currentHeading(for: loc) {
+                lines.append(String(format: "定位精度：%@ · 航向：%.0f°%@", accuracyText, heading, dashDirectionName(heading)))
+            } else {
+                lines.append("定位精度：\(accuracyText) · 航向：--")
+            }
         } else {
             switch locManager.authorizationStatus {
             case .denied:
@@ -1407,20 +1483,44 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         return !connections.isEmpty && lastCarRxTs > 0 && now - lastCarRxTs < 10.0
     }
 
+    private func currentGPSAccuracy() -> Double? {
+        guard let loc = locManager.location, loc.coordinate.latitude != 0,
+              loc.horizontalAccuracy.isFinite, loc.horizontalAccuracy > 0 else { return nil }
+        return loc.horizontalAccuracy
+    }
+
+    private func currentHeading(for location: CLLocation? = nil) -> Double? {
+        if let loc = location ?? locManager.location, loc.course.isFinite, loc.course >= 0 {
+            return loc.course
+        }
+        if lastHeading.isFinite, lastHeading >= 0 { return lastHeading }
+        return nil
+    }
+
     private func liveSnapshot() -> DashboardSnapshot {
         let speed = lastCarSpeed.isFinite ? max(0.0, lastCarSpeed) : nil
         return DashboardSnapshot(speedKmh: speed, rpm: lastCarRPM, gear: lastCarGear,
-                                 coolantC: lastCarCoolant, voltage: lastCarVoltage,
-                                 fuelPer100: lastCarFuelPer100, fuelPercent: lastCarFuelPercent,
-                                 rangeKm: lastCarRangeKm, connectionText: "实时连接", isOnline: true)
+                                 fuelPercent: lastCarFuelPercent, rangeKm: lastCarRangeKm,
+                                 gpsAccuracyMeters: currentGPSAccuracy(),
+                                 headingDegrees: currentHeading(),
+                                 portText: RelayViewController.relayPortText,
+                                 connectionText: "已连接", isConnected: true, isOnline: true)
     }
 
     func refreshUI() {
         guard isViewLoaded else { return }
         let currentPalette = palette
         let now = Date().timeIntervalSince1970
+        let connected = !connections.isEmpty
         let live = isLiveTelemetry(now: now)
-        let snapshot = live ? liveSnapshot() : DemoDriveMode.snapshot(for: selectedDemoMode)
+        var snapshot = live ? liveSnapshot() : DemoDriveMode.snapshot(for: selectedDemoMode)
+        // Connection state and the lower three metrics always describe the
+        // real phone/relay, independent of the preview mode above.
+        snapshot.gpsAccuracyMeters = currentGPSAccuracy()
+        snapshot.headingDegrees = currentHeading()
+        snapshot.portText = RelayViewController.relayPortText
+        snapshot.isConnected = connected
+        snapshot.connectionText = connected ? "已连接" : "已经断开"
         dashboardCard.apply(snapshot)
         view.backgroundColor = currentPalette.background
         dataModeLabel.textColor = currentPalette.secondary
@@ -1428,6 +1528,8 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         let modeText: String
         if live {
             modeText = "实时数据"
+        } else if connected {
+            modeText = "等待数据"
         } else if selectedDemoMode == .offline {
             modeText = "离线预览"
         } else {
@@ -1505,12 +1607,12 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
 
     func startServer() {
         do {
-            listener = try NWListener(using: .tcp, on: 8888)
+            listener = try NWListener(using: .tcp, on: RelayViewController.relayTCPPort)
             listener?.stateUpdateHandler = { [weak self] state in
                 guard let self = self else { return }
                 switch state {
                 case .ready:
-                    self.serverStateText = "中继就绪（端口 8888）"
+                    self.serverStateText = "中继就绪（端口 \(RelayViewController.relayPortText)）"
                 case .failed(let error):
                     self.serverStateText = "启动失败：\(error.localizedDescription)"
                 case .cancelled:
@@ -1531,11 +1633,15 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     }
 
     func handleConnection(_ conn: NWConnection) {
-        connections.append(conn)
         conn.stateUpdateHandler = { [weak self, weak conn] state in
             guard let self = self, let conn = conn else { return }
             switch state {
             case .ready:
+                // Only a genuinely ready TCP connection counts as connected.
+                if !self.connections.contains(where: { $0 === conn }) {
+                    self.connections.append(conn)
+                }
+                self.refreshUI()
                 self.receiveData(on: conn)
             case .failed, .cancelled:
                 self.connections.removeAll { $0 === conn }
@@ -1570,9 +1676,6 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
         }
         lastCarRPM = numericValue(in: json, keys: ["rpm", "engineRpm", "engine_rpm"])
         lastCarGear = gearValue(in: json)
-        lastCarCoolant = numericValue(in: json, keys: ["coolant", "coolantC", "coolantTemp", "coolant_temp", "waterTemp", "water_temp"])
-        lastCarVoltage = numericValue(in: json, keys: ["voltage", "batteryVoltage", "battery_voltage", "battV"])
-        lastCarFuelPer100 = numericValue(in: json, keys: ["fuelRate", "fuelRateL100", "fuelConsumption", "fuel_consumption", "instantFuel"])
         lastCarFuelPercent = numericValue(in: json, keys: ["fuelLevel", "fuel_level", "fuelPercent", "fuel_percent"])
         lastCarRangeKm = numericValue(in: json, keys: ["range", "rangeKm", "range_km", "remainingRange"])
         refreshUI()
@@ -1671,9 +1774,7 @@ final class RelayViewController: UIViewController, CLLocationManagerDelegate {
     }
 
     func degToDir(_ deg: Double) -> String {
-        let dirs = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"]
-        let idx = Int((deg + 22.5) / 45.0) % 8
-        return dirs[(idx + dirs.count) % dirs.count]
+        return dashDirectionName(deg)
     }
 
     // MARK: File upload to head unit
